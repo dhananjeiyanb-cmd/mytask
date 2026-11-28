@@ -3,6 +3,7 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithCredential,
   signOut,
   onAuthStateChanged,
   User
@@ -497,8 +498,15 @@ const getRequiredUid = (): string => {
 };
 
 // ============================================================================
-// 6. Firebase Authentication Helpers (Google Sign-In via Popup)
+// 6. Firebase Authentication Helpers (Google Sign-In via GIS Credential / Popup)
 // ============================================================================
+export const signInWithGoogleAccessToken = async (accessToken: string): Promise<User> => {
+  const credential = GoogleAuthProvider.credential(null, accessToken);
+  const result = await signInWithCredential(auth, credential);
+  await upsertUserProfile(result.user);
+  return result.user;
+};
+
 export const signInWithGoogle = async (): Promise<User> => {
   const credential = await signInWithPopup(auth, googleProvider);
   await upsertUserProfile(credential.user);
