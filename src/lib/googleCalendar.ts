@@ -24,6 +24,12 @@ export interface CalendarEvent {
     timeZone?: string;
   };
   recurrence?: string[];
+  attendees?: Array<{
+    email: string;
+    displayName?: string;
+    optional?: boolean;
+    responseStatus?: string;
+  }>;
   reminders?: {
     useDefault: boolean;
     overrides?: Array<{
@@ -223,3 +229,81 @@ export const syncTaskToGoogleCalendar = async (
 
   return await response.json();
 };
+
+// Assign a Meeting Note Task directly to another person's Google Calendar (creates event + sends Calendar invite via sendUpdates=all)
+export const assignTaskToPersonGoogleCalendar = async (
+  token: string,
+  options: {
+    assigneeEmail: string;
+    assigneeName?: string;
+    title: string;
+    description?: string;
+    dueDate: string; // YYYY-MM-DD
+    startTime?: string; // HH:mm
+    durationMinutes?: number;
+    sendUpdates?: 'all' | 'externalOnly' | 'none';
+  }
+): Promise<CalendarEvent> => {
+  const email = options.assigneeEmail.trim();
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error('Please select a valid email address.');
+  }
+
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const targetDateStr = options.dueDate || new Date().toISOString().split('T')[0];
+  const [hh, mm] = (options.startTime || '10:00').split(':').map(Number);
+  const hours = Number.isFinite(hh) ? hh : 10;
+  const minutes = Number.isFinite(mm) ? mm : 0;
+  const durationMins = Math.max(15, options.durationMinutes || 30);
+
+  const [year, month, day] = targetDateStr.split('-').map(Number);
+  const startDate = new Date(year, (month || 1) - 1, day || 1, hours, minutes, 0);
+  const endDate = new Date(startDate.getTime() + durationMins * 60 * 1000);
+
+  const eventPayload: CalendarEvent = {
+    summary: `[Assigned Task] ${options.title.trim()}`,
+    description: options.description || 'Assigned from Meeting Notes (MoM).',
+    start: {
+      dateTime: startDate.toISOString(),
+      timeZone
+    },
+    end: {
+      dateTime: endDate.toISOString(),
+      timeZone
+    },
+    attendees: [
+      {
+        email,
+        displayName: options.assigneeName?.trim() || undefined
+      }
+    ],
+    reminders: {
+      useDefault: false,
+      overrides: [
+        { method: 'email', minutes: 60 },
+        { method: 'popup', minutes: 15 }
+      ]
+    }
+  };
+
+  const sendUpdates = options.sendUpdates || 'all';
+  const response = await fetch(
+    `https://www.googleapis.com/calendar/v3/calendars/primary/events?sendUpdates=${encodeURIComponent(sendUpdates)}`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(eventPayload)
+    }
+  );
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(`Google Calendar invite failed (${response.status}): ${errText}`);
+  }
+
+  return await response.json();
+};
+

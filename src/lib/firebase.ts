@@ -11,7 +11,7 @@ import {
   writeBatch
 } from 'firebase/firestore';
 import firebaseConfigData from '../../firebase-applet-config.json';
-import { Task, MeetingNote, MomTemplateConfig } from '../types';
+import { Task, MeetingNote, MomTemplateConfig, AssigneeContact } from '../types';
 
 const firebaseConfig = {
   apiKey: firebaseConfigData.apiKey,
@@ -40,6 +40,7 @@ export interface AppPrefsRecord {
     startedAtIso: string;
     startTimeHHMM: string;
   } | null;
+  assigneeDirectory?: AssigneeContact[];
   updatedAt?: string;
 }
 

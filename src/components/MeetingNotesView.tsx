@@ -13,6 +13,9 @@ import {
   Settings,
   Search,
   Calendar,
+  CalendarPlus,
+  Mail,
+  UserPlus,
   MapPin,
   UserCheck,
   ArrowRight,
@@ -20,11 +23,13 @@ import {
   Send
 } from 'lucide-react';
 import {
+  AssigneeContact,
   MeetingNote,
   MeetingPoint,
   MeetingPointType,
   MomTemplateConfig,
-  Priority
+  Priority,
+  Task
 } from '../types';
 import { getTodayFormatted } from '../utils/taskUtils';
 import { formatTime12h } from './DailyWorkingView';
@@ -33,14 +38,30 @@ import {
   renderCustomMomTemplate,
   sanitizeMomHtml
 } from '../utils/momUtils';
+import { AssignCalendarModal } from './AssignCalendarModal';
 
 interface MeetingNotesViewProps {
   meetings: MeetingNote[];
+  tasks?: Task[];
+  assigneeDirectory?: AssigneeContact[];
   momTemplate: MomTemplateConfig;
   onSaveMeeting: (meeting: MeetingNote, options?: { silent?: boolean }) => Promise<void> | void;
   onDeleteMeeting: (meetingId: string) => Promise<void> | void;
   onConvertPointToTask: (meeting: MeetingNote, point: MeetingPoint) => Promise<string | undefined>;
   onConvertPointToFollowUp: (meeting: MeetingNote, point: MeetingPoint) => Promise<string | undefined>;
+  onAddAssigneeContact: (contact: Omit<AssigneeContact, 'id'>) => Promise<AssigneeContact> | AssigneeContact;
+  onCalendarAssigned: (
+    meeting: MeetingNote,
+    point: MeetingPoint,
+    info: {
+      eventId?: string;
+      htmlLink?: string;
+      email: string;
+      assigneeName?: string;
+      dueDate: string;
+      alsoCreateTask: boolean;
+    }
+  ) => Promise<{ taskId?: string } | void>;
   onSelectTaskById: (taskId: string) => void;
   onOpenMomSettings: () => void;
   onShowToast?: (message: string, type: 'success' | 'info' | 'error') => void;
@@ -61,11 +82,15 @@ function generateMeetingId(existing: MeetingNote[]): string {
 
 export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
   meetings,
+  tasks = [],
+  assigneeDirectory = [],
   momTemplate,
   onSaveMeeting,
   onDeleteMeeting,
   onConvertPointToTask,
   onConvertPointToFollowUp,
+  onAddAssigneeContact,
+  onCalendarAssigned,
   onSelectTaskById,
   onOpenMomSettings,
   onShowToast
@@ -74,6 +99,13 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [reportMeetingId, setReportMeetingId] = useState<string>('');
   const [copiedMom, setCopiedMom] = useState<boolean>(false);
+
+  // Calendar Assignment Modal state
+  const [calendarModalTarget, setCalendarModalTarget] = useState<{
+    meeting: MeetingNote;
+    point: MeetingPoint;
+    fromEditor: boolean;
+  } | null>(null);
 
   // Editor form state
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -97,12 +129,51 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
   const [newPointText, setNewPointText] = useState<string>('');
   const [newPointType, setNewPointType] = useState<MeetingPointType>('ACTION_ITEM');
   const [newPointOwner, setNewPointOwner] = useState<string>('');
+  const [newPointOwnerEmail, setNewPointOwnerEmail] = useState<string>('');
+  const [showQuickAddEmail, setShowQuickAddEmail] = useState<boolean>(false);
+  const [quickEmailName, setQuickEmailName] = useState<string>('');
+  const [quickEmailAddress, setQuickEmailAddress] = useState<string>('');
   const [newPointDue, setNewPointDue] = useState<string>(getTodayFormatted());
   const [newPointPriority, setNewPointPriority] = useState<Priority>('MEDIUM');
   const [newPointRemarks, setNewPointRemarks] = useState<string>('');
   const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const baselineSnapshotRef = useRef<string>('');
   const skipNextBaselineResetRef = useRef<boolean>(false);
+
+  // Combined deduplicated Email ID dropdown options (Saved directory + task contacts + meeting point emails)
+  const allEmailOptions = useMemo<AssigneeContact[]>(() => {
+    const map = new Map<string, AssigneeContact>();
+    const addCandidate = (email?: string, name?: string, id?: string) => {
+      if (!email) return;
+      const clean = email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) return;
+      if (!map.has(clean)) {
+        map.set(clean, {
+          id: id || `em_${clean}`,
+          name: (name || '').trim() || clean.split('@')[0],
+          email: clean
+        });
+      }
+    };
+
+    assigneeDirectory.forEach(c => addCandidate(c.email, c.name, c.id));
+    tasks.forEach(t => {
+      addCandidate(t.contact?.email, t.contact?.personName || t.assignedTo);
+      addCandidate(t.googleSyncEmail, t.assignedTo);
+    });
+    meetings.forEach(m => {
+      (m.points || []).forEach(p => {
+        addCandidate(p.ownerEmail, p.owner);
+        addCandidate(p.calendarAssignedEmail, p.owner);
+      });
+      (m.attendees || []).forEach(att => {
+        const match = att.match(/[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+/);
+        if (match) addCandidate(match[0], att.replace(match[0], '').replace(/[<>()]/g, '').trim());
+      });
+    });
+
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [assigneeDirectory, tasks, meetings]);
 
   const editorSnapshot = useMemo(
     () =>
@@ -229,11 +300,15 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
       onShowToast?.('Enter a discussion or action point first.', 'info');
       return;
     }
+    const matchedContact = allEmailOptions.find(
+      c => c.email.toLowerCase() === newPointOwnerEmail.trim().toLowerCase()
+    );
     const pt: MeetingPoint = {
       id: `pt_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
       text: newPointText.trim(),
       type: newPointType,
-      owner: newPointOwner.trim() || undefined,
+      owner: newPointOwner.trim() || matchedContact?.name || undefined,
+      ownerEmail: newPointOwnerEmail.trim() || undefined,
       dueDate: newPointDue || undefined,
       priority: newPointPriority,
       remarks: newPointRemarks.trim() || undefined
@@ -251,6 +326,23 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
     Promise.resolve(onSaveMeeting(meetingObj, { silent: true }))
       .then(() => setAutoSaveStatus('saved'))
       .catch(() => setAutoSaveStatus('idle'));
+  };
+
+  const handleQuickSaveComposerEmail = async () => {
+    const cleanEmail = quickEmailAddress.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      onShowToast?.('Please enter a valid email address.', 'error');
+      return;
+    }
+    const name = quickEmailName.trim() || cleanEmail.split('@')[0];
+    const saved = await onAddAssigneeContact({ name, email: cleanEmail });
+    setNewPointOwnerEmail(saved.email);
+    if (!newPointOwner.trim()) {
+      setNewPointOwner(saved.name);
+    }
+    setQuickEmailName('');
+    setQuickEmailAddress('');
+    setShowQuickAddEmail(false);
   };
 
   const handleRemoveDraftPoint = (pointId: string) => {
@@ -677,17 +769,52 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
                                     {pt.text}
                                   </span>
                                 </div>
-                                {(pt.owner || pt.dueDate || pt.remarks) && (
+                                {(pt.owner || pt.ownerEmail || pt.dueDate || pt.remarks) && (
                                   <div className="pl-5 text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
                                     {pt.owner && <span>Owner: {pt.owner}</span>}
+                                    {pt.ownerEmail && (
+                                      <span className="font-mono text-slate-500">({pt.ownerEmail})</span>
+                                    )}
                                     {pt.dueDate && <span>· Due {pt.dueDate}</span>}
                                     {pt.remarks && <span>· {pt.remarks}</span>}
                                   </div>
                                 )}
                               </div>
 
-                              {/* Direct Convert Buttons */}
-                              <div className="flex items-center gap-1.5 shrink-0 pl-5 sm:pl-0">
+                              {/* Direct Convert & Google Calendar Assign Buttons */}
+                              <div className="flex flex-wrap items-center gap-1.5 shrink-0 pl-5 sm:pl-0">
+                                {pt.calendarAssignedEmail ? (
+                                  <button
+                                    onClick={() =>
+                                      setCalendarModalTarget({
+                                        meeting,
+                                        point: pt,
+                                        fromEditor: false
+                                      })
+                                    }
+                                    className="px-2.5 py-1 rounded-lg bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                    title={`Sent to ${pt.calendarAssignedEmail}'s Google Calendar`}
+                                  >
+                                    <Calendar className="w-3 h-3" />
+                                    <span className="max-w-[140px] truncate">{pt.calendarAssignedEmail}</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    onClick={() =>
+                                      setCalendarModalTarget({
+                                        meeting,
+                                        point: pt,
+                                        fromEditor: false
+                                      })
+                                    }
+                                    className="px-2.5 py-1 rounded-lg border border-sky-200 dark:border-sky-800/60 bg-sky-50/70 dark:bg-sky-950/30 hover:border-sky-500 text-sky-700 dark:text-sky-300 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                    title="Assign this meeting point to someone's Google Calendar"
+                                  >
+                                    <CalendarPlus className="w-3 h-3" />
+                                    <span>Assign Calendar</span>
+                                  </button>
+                                )}
+
                                 {pt.addedToTaskId ? (
                                   <button
                                     onClick={() => onSelectTaskById(pt.addedToTaskId!)}
@@ -970,6 +1097,36 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+                <div className="md:col-span-4">
+                  <div className="relative flex items-center gap-1.5">
+                    <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <select
+                      value={newPointOwnerEmail}
+                      onChange={(e) => {
+                        if (e.target.value === '__ADD_NEW__') {
+                          setShowQuickAddEmail(true);
+                          return;
+                        }
+                        const val = e.target.value;
+                        setNewPointOwnerEmail(val);
+                        const found = allEmailOptions.find(c => c.email === val);
+                        if (found && !newPointOwner.trim()) {
+                          setNewPointOwner(found.name);
+                        }
+                      }}
+                      className="w-full px-2.5 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl font-medium"
+                    >
+                      <option value="">Assignee Email ID (Dropdown)</option>
+                      {allEmailOptions.map(c => (
+                        <option key={c.email} value={c.email}>
+                          {c.name && c.name !== c.email ? `${c.name} (${c.email})` : c.email}
+                        </option>
+                      ))}
+                      <option value="__ADD_NEW__">+ Add New Email ID...</option>
+                    </select>
+                  </div>
+                </div>
+
                 <div className="md:col-span-2">
                   <select
                     value={newPointPriority}
@@ -983,17 +1140,17 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
                   </select>
                 </div>
 
-                <div className="md:col-span-7">
+                <div className="md:col-span-4">
                   <input
                     type="text"
                     value={newPointRemarks}
                     onChange={(e) => setNewPointRemarks(e.target.value)}
-                    placeholder="Optional remarks / pending status / follow-up note..."
+                    placeholder="Optional remarks / follow-up note..."
                     className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl"
                   />
                 </div>
 
-                <div className="md:col-span-3">
+                <div className="md:col-span-2">
                   <button
                     type="button"
                     onClick={handleAddPointToDraft}
@@ -1004,6 +1161,47 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
                   </button>
                 </div>
               </div>
+
+              {/* Inline quick-add email bar inside composer */}
+              {showQuickAddEmail && (
+                <div className="p-3 bg-white dark:bg-slate-900 border border-[#6C47FF]/30 rounded-xl flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={quickEmailName}
+                    onChange={(e) => setQuickEmailName(e.target.value)}
+                    placeholder="Person Name"
+                    className="flex-1 min-w-[140px] px-3 py-1.5 bg-[#F7F8FC] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg"
+                  />
+                  <input
+                    type="email"
+                    value={quickEmailAddress}
+                    onChange={(e) => setQuickEmailAddress(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleQuickSaveComposerEmail();
+                      }
+                    }}
+                    placeholder="person@gmail.com"
+                    className="flex-1 min-w-[180px] px-3 py-1.5 bg-[#F7F8FC] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleQuickSaveComposerEmail}
+                    className="px-3 py-1.5 bg-[#6C47FF] hover:bg-[#5B38EE] text-white font-semibold rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Save Email</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowQuickAddEmail(false)}
+                    className="px-2.5 py-1.5 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 rounded-lg cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Draft Points List */}
@@ -1024,13 +1222,47 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
                       </div>
                       <div className="pl-5 text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
                         {pt.owner && <span>Owner: {pt.owner}</span>}
+                        {pt.ownerEmail && (
+                          <span className="font-mono text-slate-500">({pt.ownerEmail})</span>
+                        )}
                         {pt.dueDate && <span>· Due {pt.dueDate}</span>}
                         {pt.priority && <span>· {pt.priority}</span>}
                         {pt.remarks && <span>· {pt.remarks}</span>}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const draft = buildMeetingFromDraft();
+                          await onSaveMeeting(draft, { silent: true });
+                          setEditingId(draft.id);
+                          setCalendarModalTarget({
+                            meeting: draft,
+                            point: pt,
+                            fromEditor: true
+                          });
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                          pt.calendarAssignedEmail
+                            ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300'
+                            : 'border border-sky-200 dark:border-sky-800/60 bg-sky-50/70 dark:bg-sky-950/30 hover:border-sky-500 text-sky-700 dark:text-sky-300'
+                        }`}
+                      >
+                        {pt.calendarAssignedEmail ? (
+                          <>
+                            <Calendar className="w-3 h-3" />
+                            <span className="max-w-[130px] truncate">{pt.calendarAssignedEmail}</span>
+                          </>
+                        ) : (
+                          <>
+                            <CalendarPlus className="w-3 h-3" />
+                            <span>Assign Calendar</span>
+                          </>
+                        )}
+                      </button>
+
                       {pt.addedToTaskId ? (
                         <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold">
                           Task {pt.addedToTaskId}
@@ -1490,6 +1722,37 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
           )}
         </div>
       )}
+
+      {/* Assign Meeting Point to Another Person's Google Calendar Modal */}
+      <AssignCalendarModal
+        isOpen={Boolean(calendarModalTarget)}
+        onClose={() => setCalendarModalTarget(null)}
+        meeting={calendarModalTarget?.meeting || null}
+        point={calendarModalTarget?.point || null}
+        emailOptions={allEmailOptions}
+        onAddAssigneeContact={onAddAssigneeContact}
+        onAssignedSuccess={async (meeting, point, info) => {
+          const result = await onCalendarAssigned(meeting, point, info);
+          if (calendarModalTarget?.fromEditor) {
+            setPoints(prev =>
+              prev.map(p =>
+                p.id === point.id
+                  ? {
+                      ...p,
+                      owner: p.owner || info.assigneeName,
+                      ownerEmail: info.email,
+                      calendarEventId: info.eventId,
+                      calendarEventLink: info.htmlLink,
+                      calendarAssignedEmail: info.email,
+                      addedToTaskId: result?.taskId || p.addedToTaskId
+                    }
+                  : p
+              )
+            );
+          }
+        }}
+        onShowToast={onShowToast}
+      />
     </div>
   );
 };

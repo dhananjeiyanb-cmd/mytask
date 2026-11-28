@@ -9,7 +9,8 @@ import {
   WorkSession,
   MeetingNote,
   MeetingPoint,
-  MomTemplateConfig
+  MomTemplateConfig,
+  AssigneeContact
 } from './types';
 import { isLegacyDummyTask } from './data/initialTasks';
 import { 
@@ -74,6 +75,7 @@ const LEGACY_STORAGE_KEY = 'exec_portal_tasks_v1';
 const ACTIVE_TIMER_KEY = 'exec_portal_active_timer_v1';
 const MEETINGS_STORAGE_KEY = 'exec_portal_meetings_v1';
 const MOM_TEMPLATE_STORAGE_KEY = 'exec_portal_mom_template_v1';
+const ASSIGNEES_STORAGE_KEY = 'exec_portal_assignees_v1';
 const PENDING_SYNC_KEY = 'exec_portal_pending_sync_v1';
 
 interface PendingSyncQueue {
@@ -136,8 +138,20 @@ export default function App() {
     return DEFAULT_MOM_TEMPLATE;
   });
 
+  const [assigneeDirectory, setAssigneeDirectory] = useState<AssigneeContact[]>(() => {
+    try {
+      const cached = localStorage.getItem(ASSIGNEES_STORAGE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+
   const meetingsRef = useRef<MeetingNote[]>(meetings);
   const momTemplateRef = useRef<MomTemplateConfig>(momTemplate);
+  const assigneeDirectoryRef = useRef<AssigneeContact[]>(assigneeDirectory);
   const isFlushingPendingRef = useRef<boolean>(false);
 
   useEffect(() => {
@@ -147,6 +161,13 @@ export default function App() {
   useEffect(() => {
     momTemplateRef.current = momTemplate;
   }, [momTemplate]);
+
+  useEffect(() => {
+    assigneeDirectoryRef.current = assigneeDirectory;
+    try {
+      localStorage.setItem(ASSIGNEES_STORAGE_KEY, JSON.stringify(assigneeDirectory));
+    } catch {}
+  }, [assigneeDirectory]);
 
   // Offline / transient-failure retry queue so NO edit is ever lost
   const readPendingQueue = (): PendingSyncQueue => {
@@ -207,7 +228,12 @@ export default function App() {
         await syncAllToMysqlApi({
           tasks: tasksRef.current,
           meetings: meetingsRef.current,
-          momTemplate: momTemplateRef.current
+          momTemplate: momTemplateRef.current,
+          appPrefs: {
+            isDarkMode,
+            activeTimer,
+            assigneeDirectory: assigneeDirectoryRef.current
+          }
         }).catch(err => console.warn('Background AWS MySQL initial mirror failed:', err));
       }
     } catch {
@@ -497,6 +523,9 @@ export default function App() {
         }
         if (fetchedPrefs.activeTimer !== undefined) {
           setActiveTimer(fetchedPrefs.activeTimer);
+        }
+        if (Array.isArray(fetchedPrefs.assigneeDirectory)) {
+          setAssigneeDirectory(fetchedPrefs.assigneeDirectory);
         }
       },
       (err) => console.error('Firestore app prefs subscription error:', err)
@@ -932,14 +961,14 @@ export default function App() {
       const taskCount = tasks.length > 0 ? await batchSaveTasksToDb(tasks) : 0;
       const meetingCount = meetings.length > 0 ? await batchSaveMeetingsToDb(meetings) : 0;
       await saveMomTemplateToDb(momTemplate);
-      await saveAppPrefsToDb({ isDarkMode, activeTimer });
+      await saveAppPrefsToDb({ isDarkMode, activeTimer, assigneeDirectory });
 
       if (isMysqlConnectedRef.current) {
         await syncAllToMysqlApi({
           tasks,
           meetings,
           momTemplate,
-          appPrefs: { isDarkMode, activeTimer }
+          appPrefs: { isDarkMode, activeTimer, assigneeDirectory }
         }).catch(err => console.warn('AWS MySQL full sync failed:', err));
       }
 
@@ -1064,7 +1093,11 @@ export default function App() {
   const handleToggleDarkMode = () => {
     const nextDark = !isDarkMode;
     setIsDarkMode(nextDark);
-    void persistAppPrefsAuto({ isDarkMode: nextDark, activeTimer });
+    void persistAppPrefsAuto({
+      isDarkMode: nextDark,
+      activeTimer,
+      assigneeDirectory: assigneeDirectoryRef.current
+    });
   };
 
   const handleStartTimer = async (taskId: string) => {
@@ -1079,7 +1112,11 @@ export default function App() {
       startTimeHHMM
     };
     setActiveTimer(nextTimer);
-    void persistAppPrefsAuto({ isDarkMode, activeTimer: nextTimer });
+    void persistAppPrefsAuto({
+      isDarkMode,
+      activeTimer: nextTimer,
+      assigneeDirectory: assigneeDirectoryRef.current
+    });
 
     // Automatically move NEW/PENDING task to IN_PROGRESS when work begins
     if (targetTask.status === 'NEW' || targetTask.status === 'PENDING') {
@@ -1102,7 +1139,11 @@ export default function App() {
     const timerTaskId = activeTimer.taskId;
     const startHHMM = activeTimer.startTimeHHMM;
     setActiveTimer(null);
-    void persistAppPrefsAuto({ isDarkMode, activeTimer: null });
+    void persistAppPrefsAuto({
+      isDarkMode,
+      activeTimer: null,
+      assigneeDirectory: assigneeDirectoryRef.current
+    });
 
     await handleAddWorkSession(
       { taskId: timerTaskId },
@@ -1119,7 +1160,11 @@ export default function App() {
 
   const handleCancelTimer = () => {
     setActiveTimer(null);
-    void persistAppPrefsAuto({ isDarkMode, activeTimer: null });
+    void persistAppPrefsAuto({
+      isDarkMode,
+      activeTimer: null,
+      assigneeDirectory: assigneeDirectoryRef.current
+    });
     showToast('Active timer discarded.', 'info');
   };
 
@@ -1497,6 +1542,164 @@ export default function App() {
     }
   };
 
+  // Team / Assignee Email Directory handlers (auto-saved to Firestore + AWS MySQL)
+  const handleAddAssigneeContact = async (
+    contactInput: Omit<AssigneeContact, 'id'>
+  ): Promise<AssigneeContact> => {
+    const cleanEmail = contactInput.email.trim().toLowerCase();
+    const cleanName = contactInput.name.trim() || cleanEmail.split('@')[0];
+    const existing = assigneeDirectoryRef.current.find(
+      c => c.email.toLowerCase() === cleanEmail
+    );
+    if (existing) {
+      return existing;
+    }
+    const created: AssigneeContact = {
+      id: `asgn_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      name: cleanName,
+      email: cleanEmail,
+      department: contactInput.department
+    };
+    const nextList = [...assigneeDirectoryRef.current, created].sort((a, b) =>
+      a.name.localeCompare(b.name)
+    );
+    assigneeDirectoryRef.current = nextList;
+    setAssigneeDirectory(nextList);
+    await persistAppPrefsAuto({
+      isDarkMode,
+      activeTimer,
+      assigneeDirectory: nextList
+    });
+    showToast(`Saved "${created.name}" (${created.email}) to email dropdown!`, 'success');
+    return created;
+  };
+
+  const handleRemoveAssigneeContact = async (contactId: string) => {
+    const nextList = assigneeDirectoryRef.current.filter(c => c.id !== contactId);
+    assigneeDirectoryRef.current = nextList;
+    setAssigneeDirectory(nextList);
+    await persistAppPrefsAuto({
+      isDarkMode,
+      activeTimer,
+      assigneeDirectory: nextList
+    });
+    showToast('Removed email from dropdown directory.', 'info');
+  };
+
+  // Assign a Meeting Note point directly to another person's Google Calendar & persist all links to DB
+  const handleCalendarAssignedFromMeeting = async (
+    meeting: MeetingNote,
+    point: MeetingPoint,
+    info: {
+      eventId?: string;
+      htmlLink?: string;
+      email: string;
+      assigneeName?: string;
+      dueDate: string;
+      alsoCreateTask: boolean;
+    }
+  ): Promise<{ taskId?: string }> => {
+    let linkedTaskId = point.addedToTaskId;
+
+    if (linkedTaskId) {
+      // Update existing linked task with Google Calendar invite details
+      const existingTask = tasksRef.current.find(t => t.id === linkedTaskId);
+      if (existingTask) {
+        const updatedTask: Task = {
+          ...existingTask,
+          assignedTo: existingTask.assignedTo || info.assigneeName || info.email,
+          dueDate: info.dueDate || existingTask.dueDate,
+          googleCalendarEventId: info.eventId || existingTask.googleCalendarEventId,
+          googleCalendarLink: info.htmlLink || existingTask.googleCalendarLink,
+          googleSyncEmail: info.email,
+          activityLogs: [
+            {
+              id: `act_${Date.now()}`,
+              action: 'Updated',
+              description: `Assigned via Google Calendar invite to ${info.email}.`,
+              timestamp: new Date().toLocaleString()
+            },
+            ...(existingTask.activityLogs || [])
+          ]
+        };
+        tasksRef.current = tasksRef.current.map(t => (t.id === updatedTask.id ? updatedTask : t));
+        setTasks(prev => prev.map(t => (t.id === updatedTask.id ? updatedTask : t)));
+        await persistTaskAuto(updatedTask).catch(() => {});
+      }
+    } else if (info.alsoCreateTask) {
+      const newId = allocateUniqueTaskId();
+      const newTask: Task = {
+        id: newId,
+        title: point.text,
+        description: `Assigned from Meeting: ${meeting.title} (${meeting.refNumber || meeting.id}) to ${info.assigneeName ? `${info.assigneeName} (${info.email})` : info.email}.${point.remarks ? `\nRemarks: ${point.remarks}` : ''}`,
+        category: 'DEPARTMENT_WORK',
+        subcategory: 'Department Meetings',
+        priority: point.priority || 'MEDIUM',
+        status: 'NEW',
+        createdDate: getTodayFormatted(),
+        dueDate: info.dueDate || point.dueDate || meeting.date || getTodayFormatted(),
+        assignedTo: info.assigneeName ? `${info.assigneeName} (${info.email})` : info.email,
+        relatedOrganization: meeting.department || meeting.venue || '',
+        estimatedTimeHours: 1,
+        isArchived: false,
+        recurrence: 'NONE',
+        googleCalendarEventId: info.eventId,
+        googleCalendarLink: info.htmlLink,
+        googleSyncEmail: info.email,
+        notes: [
+          `Origin: MoM ${meeting.refNumber || meeting.id} — ${meeting.title}`,
+          `Google Calendar Invite Sent To: ${info.email}`,
+          ...(point.remarks ? [`Remarks: ${point.remarks}`] : [])
+        ],
+        activityLogs: [
+          {
+            id: `act_${Date.now()}`,
+            action: 'Created',
+            description: `Assigned from MoM "${meeting.title}" to ${info.email}'s Google Calendar.`,
+            timestamp: new Date().toLocaleString()
+          }
+        ]
+      };
+      linkedTaskId = newTask.id;
+      tasksRef.current = [newTask, ...tasksRef.current];
+      setTasks(prev => [newTask, ...prev.filter(t => t.id !== newTask.id)]);
+      await persistTaskAuto(newTask).catch(() => {});
+    }
+
+    const updatedMeeting: MeetingNote = {
+      ...meeting,
+      updatedAt: new Date().toISOString(),
+      points: (meeting.points || []).map(p =>
+        p.id === point.id
+          ? {
+              ...p,
+              owner: p.owner || info.assigneeName,
+              ownerEmail: info.email,
+              dueDate: info.dueDate || p.dueDate,
+              calendarEventId: info.eventId,
+              calendarEventLink: info.htmlLink,
+              calendarAssignedEmail: info.email,
+              addedToTaskId: linkedTaskId || p.addedToTaskId
+            }
+          : p
+      )
+    };
+
+    setMeetings(prev => {
+      const exists = prev.some(m => m.id === updatedMeeting.id);
+      return exists
+        ? prev.map(m => (m.id === updatedMeeting.id ? updatedMeeting : m))
+        : [updatedMeeting, ...prev];
+    });
+    await persistMeetingAuto(updatedMeeting).catch(() => {});
+
+    showToast(
+      `Assigned "${point.text}" to ${info.email}'s Google Calendar and saved to database!`,
+      'success'
+    );
+    return { taskId: linkedTaskId };
+  };
+
   // Render main content area based on currentView
   const renderMainContent = () => {
     switch (currentView) {
@@ -1535,11 +1738,15 @@ export default function App() {
         return (
           <MeetingNotesView
             meetings={meetings}
+            tasks={tasks}
+            assigneeDirectory={assigneeDirectory}
             momTemplate={momTemplate}
             onSaveMeeting={handleSaveMeeting}
             onDeleteMeeting={handleDeleteMeeting}
             onConvertPointToTask={handleConvertPointToTask}
             onConvertPointToFollowUp={handleConvertPointToFollowUp}
+            onAddAssigneeContact={handleAddAssigneeContact}
+            onCalendarAssigned={handleCalendarAssignedFromMeeting}
             onSelectTaskById={handleSelectTaskById}
             onOpenMomSettings={() => {
               setSettingsInitialTab('MOM_TEMPLATE');
@@ -1804,6 +2011,9 @@ export default function App() {
         onClose={() => setIsSettingsOpen(false)}
         tasks={tasks}
         meetings={meetings}
+        assigneeDirectory={assigneeDirectory}
+        onAddAssigneeContact={handleAddAssigneeContact}
+        onRemoveAssigneeContact={handleRemoveAssigneeContact}
         momTemplate={momTemplate}
         onSaveMomTemplate={handleSaveMomTemplate}
         onImportData={handleImportTasks}
@@ -1860,6 +2070,9 @@ export default function App() {
             }
             if (workspace.appPrefs.activeTimer !== undefined) {
               setActiveTimer(workspace.appPrefs.activeTimer);
+            }
+            if (Array.isArray(workspace.appPrefs.assigneeDirectory)) {
+              setAssigneeDirectory(workspace.appPrefs.assigneeDirectory);
             }
             await saveAppPrefsToDb(workspace.appPrefs).catch(() => {});
           }

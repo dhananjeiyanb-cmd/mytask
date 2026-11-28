@@ -93,6 +93,13 @@ export interface WorkSession {
   createdAt: string;
 }
 
+export interface AssigneeContact {
+  id: string;
+  name: string;
+  email: string;
+  department?: string;
+}
+
 export type MeetingPointType = 'DISCUSSION' | 'ACTION_ITEM' | 'FOLLOW_UP' | 'DECISION';
 
 export interface MeetingPoint {
@@ -100,11 +107,15 @@ export interface MeetingPoint {
   text: string;
   type: MeetingPointType;
   owner?: string;
+  ownerEmail?: string;
   dueDate?: string;
   priority?: Priority;
   remarks?: string;
   addedToTaskId?: string;
   addedToFollowUpId?: string;
+  calendarEventId?: string;
+  calendarEventLink?: string;
+  calendarAssignedEmail?: string;
 }
 
 export interface MeetingNote {
