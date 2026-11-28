@@ -3,6 +3,7 @@
   "appId": "1:563274210418:web:0472a1ed1d8f2ba7e976eb",
   "apiKey": "AIzaSyB9ZoSmRTEf51Q3BMnKY0fFmtkOI7kbZf8",
   "authDomain": "gen-lang-client-0030895066.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-edutrackmanageme-e02579f0-d47b-430b-94e4-f4a9df1751d2",
   "storageBucket": "gen-lang-client-0030895066.firebasestorage.app",
   "messagingSenderId": "563274210418",
   "measurementId": "",
