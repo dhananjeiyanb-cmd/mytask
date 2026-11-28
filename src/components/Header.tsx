@@ -9,9 +9,16 @@ import {
   Settings,
   CheckSquare,
   Database,
-  Clock
+  Clock,
+  LogOut
 } from 'lucide-react';
 import { Task, NotificationItem } from '../types';
+
+interface HeaderAuthUser {
+  displayName?: string | null;
+  email?: string | null;
+  photoURL?: string | null;
+}
 
 interface HeaderProps {
   tasks?: Task[];
@@ -34,6 +41,8 @@ interface HeaderProps {
   onClearAllData?: () => void;
   onAddAllToDb?: () => void;
   onSelectTask?: (task: Task) => void;
+  authUser?: HeaderAuthUser | null;
+  onSignOut?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -52,6 +61,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenGoogleTasks,
   isDarkMode = false,
   onToggleDarkMode = () => {},
+  authUser,
+  onSignOut
 }) => {
   const unreadCount =
     unreadNotificationCount !== undefined
@@ -158,6 +169,36 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <Settings className="w-4 h-4" />
             </button>
+          )}
+
+          {authUser && (
+            <div className="flex items-center gap-1.5 pl-1.5 ml-1 border-l border-[#ECEEF5] dark:border-slate-800">
+              {authUser.photoURL ? (
+                <img
+                  src={authUser.photoURL}
+                  alt={authUser.displayName || 'Account'}
+                  title={`Synced to Firebase as ${authUser.email || authUser.displayName}`}
+                  referrerPolicy="no-referrer"
+                  className="w-7 h-7 rounded-full border border-[#ECEEF5] dark:border-slate-700 object-cover"
+                />
+              ) : (
+                <div
+                  title={`Synced to Firebase as ${authUser.email || authUser.displayName}`}
+                  className="w-7 h-7 rounded-full bg-[#6C47FF] text-white text-xs font-bold flex items-center justify-center"
+                >
+                  {(authUser.displayName || authUser.email || 'U').charAt(0).toUpperCase()}
+                </div>
+              )}
+              {onSignOut && (
+                <button
+                  onClick={onSignOut}
+                  className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors cursor-pointer"
+                  title={`Sign out (${authUser.email || 'Account'})`}
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>

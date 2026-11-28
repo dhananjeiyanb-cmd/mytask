@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { CheckCircle2, X, AlertCircle } from 'lucide-react';
+import { CheckCircle2, X, AlertCircle, Loader2 } from 'lucide-react';
+import type { User } from 'firebase/auth';
 import {
   Task,
   ViewMode,
@@ -21,12 +22,17 @@ import {
 } from './utils/taskUtils';
 import { DEFAULT_MOM_TEMPLATE } from './utils/momUtils';
 import {
+  subscribeToAuthState,
+  signOutFromFirebase,
+  upsertUserProfile,
   subscribeToTasks,
+  fetchAllTasksOnce,
   saveTaskToDb,
   batchSaveTasksToDb,
   deleteTaskFromDb,
   clearAllTasksFromDb,
   subscribeToMeetings,
+  fetchAllMeetingsOnce,
   saveMeetingToDb,
   batchSaveMeetingsToDb,
   deleteMeetingFromDb,
@@ -69,6 +75,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { GoogleCalendarModal } from './components/GoogleCalendarModal';
 import { GoogleTasksModal } from './components/GoogleTasksModal';
 import { AwsMysqlModal } from './components/AwsMysqlModal';
+import { FirebaseAuthGate } from './components/FirebaseAuthGate';
 
 const STORAGE_KEY = 'exec_portal_tasks_v2';
 const LEGACY_STORAGE_KEY = 'exec_portal_tasks_v1';
@@ -104,14 +111,30 @@ export default function App() {
     }
     return [];
   });
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [isAuthReady, setIsAuthReady] = useState<boolean>(false);
   const [isLoadingDb, setIsLoadingDb] = useState<boolean>(true);
   const isMysqlConnectedRef = useRef<boolean>(false);
   const isPurgingLegacyRef = useRef<boolean>(false);
+  const migratedUidRef = useRef<string | null>(null);
   const tasksRef = useRef<Task[]>(tasks);
 
   useEffect(() => {
     tasksRef.current = tasks;
   }, [tasks]);
+
+  // Listen to Firebase Authentication state
+  useEffect(() => {
+    const unsubAuth = subscribeToAuthState((user) => {
+      setAuthUser(user);
+      setIsAuthReady(true);
+      if (!user) {
+        setIsLoadingDb(false);
+        migratedUidRef.current = null;
+      }
+    });
+    return () => unsubAuth();
+  }, []);
 
   // 1b. Meeting Notes (MoM) & Custom MoM Template / Header Config State
   const [meetings, setMeetings] = useState<MeetingNote[]>(() => {
@@ -418,6 +441,7 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (!isAuthReady || !authUser) return;
     flushPendingSyncQueue();
     const handleOnline = () => {
       refreshMysqlStatus(false);
@@ -429,7 +453,7 @@ export default function App() {
       window.removeEventListener('online', handleOnline);
       window.clearInterval(intervalId);
     };
-  }, []);
+  }, [isAuthReady, authUser]);
 
   // Sync localStorage cache whenever tasks state updates (including empty state)
   useEffect(() => {
@@ -440,52 +464,7 @@ export default function App() {
     }
   }, [tasks]);
 
-  useEffect(() => {
-    const unsubscribe = subscribeToTasks(
-      async (fetchedTasks) => {
-        setIsLoadingDb(false);
-        const allFetched = fetchedTasks || [];
-        const legacyDummies = allFetched.filter(isLegacyDummyTask);
-        const freshTasks = allFetched.filter(t => !isLegacyDummyTask(t));
-
-        // Automatically purge any leftover legacy dummy tasks from Firestore & MySQL
-        if (legacyDummies.length > 0 && !isPurgingLegacyRef.current) {
-          isPurgingLegacyRef.current = true;
-          try {
-            await clearAllTasksFromDb(legacyDummies);
-            if (isMysqlConnectedRef.current) {
-              for (const dummy of legacyDummies) {
-                await deleteTaskFromMysqlApi(dummy.id).catch(() => {});
-              }
-            }
-            setToastNotification({
-              type: 'info',
-              message: `Cleared ${legacyDummies.length} legacy dummy tasks. Ready for your fresh data — every new task auto-saves to the database.`
-            });
-            setTimeout(() => setToastNotification(null), 5000);
-          } catch (err) {
-            console.error('Error purging legacy dummy tasks:', err);
-          } finally {
-            isPurgingLegacyRef.current = false;
-          }
-        }
-
-        const synced = syncTaskStatusesWithDates(freshTasks);
-        setTasks(synced);
-        try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(synced));
-        } catch (e) {}
-      },
-      (err) => {
-        console.error('Firestore subscription error:', err);
-        setIsLoadingDb(false);
-      }
-    );
-
-    return () => unsubscribe();
-  }, []);
-
-  // Subscribe to Meeting Notes & MoM Template Settings in Firestore + sync localStorage
+  // Sync localStorage cache for meetings & MoM template
   useEffect(() => {
     try {
       localStorage.setItem(MEETINGS_STORAGE_KEY, JSON.stringify(meetings));
@@ -498,45 +477,167 @@ export default function App() {
     } catch {}
   }, [momTemplate]);
 
+  // Auth-gated Firestore Subscriptions & Automatic Local-to-Firebase Migration
   useEffect(() => {
-    const unsubMeetings = subscribeToMeetings(
-      (fetchedMeetings) => {
-        setMeetings(fetchedMeetings || []);
-      },
-      (err) => console.error('Firestore meetings subscription error:', err)
-    );
+    if (!isAuthReady || !authUser) {
+      return;
+    }
 
-    const unsubTemplate = subscribeToMomTemplate(
-      (fetchedConfig) => {
-        if (fetchedConfig) {
-          setMomTemplate({ ...DEFAULT_MOM_TEMPLATE, ...fetchedConfig });
-        }
-      },
-      (err) => console.error('Firestore MoM template subscription error:', err)
-    );
+    const uid = authUser.uid;
+    setIsLoadingDb(true);
 
-    const unsubPrefs = subscribeToAppPrefs(
-      (fetchedPrefs) => {
-        if (!fetchedPrefs) return;
-        if (typeof fetchedPrefs.isDarkMode === 'boolean') {
-          setIsDarkMode(fetchedPrefs.isDarkMode);
+    // Capture local browser data synchronously before Firestore listeners fire
+    const localTasksSnapshot = [...tasksRef.current];
+    const localMeetingsSnapshot = [...meetingsRef.current];
+    const localTemplateSnapshot = { ...momTemplateRef.current };
+    const localAssigneesSnapshot = [...assigneeDirectoryRef.current];
+
+    // 1. Upsert user profile & auto-save any existing local data into Firebase once per sign-in
+    const syncLocalDataToFirebaseOnce = async () => {
+      if (migratedUidRef.current === uid) return;
+      migratedUidRef.current = uid;
+
+      try {
+        await upsertUserProfile(authUser);
+
+        const [remoteTasks, remoteMeetings] = await Promise.all([
+          fetchAllTasksOnce(uid).catch(() => [] as Task[]),
+          fetchAllMeetingsOnce(uid).catch(() => [] as MeetingNote[])
+        ]);
+
+        const remoteTaskIds = new Set(remoteTasks.map(t => t.id));
+        const localTasksToUpload = localTasksSnapshot.filter(
+          t => t && t.id && !isLegacyDummyTask(t) && !remoteTaskIds.has(t.id)
+        );
+        if (localTasksToUpload.length > 0) {
+          await batchSaveTasksToDb(localTasksToUpload);
         }
-        if (fetchedPrefs.activeTimer !== undefined) {
-          setActiveTimer(fetchedPrefs.activeTimer);
+
+        const remoteMeetingIds = new Set(remoteMeetings.map(m => m.id));
+        const localMeetingsToUpload = localMeetingsSnapshot.filter(
+          m => m && m.id && !remoteMeetingIds.has(m.id)
+        );
+        if (localMeetingsToUpload.length > 0) {
+          await batchSaveMeetingsToDb(localMeetingsToUpload);
         }
-        if (Array.isArray(fetchedPrefs.assigneeDirectory)) {
-          setAssigneeDirectory(fetchedPrefs.assigneeDirectory);
+
+        if (localTasksToUpload.length > 0 || localMeetingsToUpload.length > 0) {
+          setToastNotification({
+            type: 'success',
+            message: `Saved ${localTasksToUpload.length} task(s) and ${localMeetingsToUpload.length} meeting note(s) into your Firebase database!`
+          });
+          setTimeout(() => setToastNotification(null), 5000);
         }
-      },
-      (err) => console.error('Firestore app prefs subscription error:', err)
-    );
+      } catch (err) {
+        console.error('Initial Firebase sync error:', err);
+      }
+    };
+
+    let cancelled = false;
+    let unsubTasks: (() => void) | undefined;
+    let unsubMeetings: (() => void) | undefined;
+    let unsubTemplate: (() => void) | undefined;
+    let unsubPrefs: (() => void) | undefined;
+
+    void syncLocalDataToFirebaseOnce().finally(() => {
+      if (cancelled) return;
+
+      // 2. Attach real-time Firestore listeners ONLY for authenticated user after initial local upload
+      unsubTasks = subscribeToTasks(
+        uid,
+        async (fetchedTasks) => {
+          setIsLoadingDb(false);
+          const allFetched = fetchedTasks || [];
+          const legacyDummies = allFetched.filter(isLegacyDummyTask);
+          const freshTasks = allFetched.filter(t => !isLegacyDummyTask(t));
+
+          if (legacyDummies.length > 0 && !isPurgingLegacyRef.current) {
+            isPurgingLegacyRef.current = true;
+            try {
+              await clearAllTasksFromDb(legacyDummies);
+              if (isMysqlConnectedRef.current) {
+                for (const dummy of legacyDummies) {
+                  await deleteTaskFromMysqlApi(dummy.id).catch(() => {});
+                }
+              }
+            } catch (err) {
+              console.error('Error purging legacy dummy tasks:', err);
+            } finally {
+              isPurgingLegacyRef.current = false;
+            }
+          }
+
+          const synced = syncTaskStatusesWithDates(freshTasks);
+          setTasks(synced);
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(synced));
+          } catch {}
+        },
+        (err) => {
+          console.error('Firestore tasks subscription error:', err);
+          setIsLoadingDb(false);
+        }
+      );
+
+      unsubMeetings = subscribeToMeetings(
+        uid,
+        (fetchedMeetings) => {
+          setMeetings(fetchedMeetings || []);
+        },
+        (err) => console.error('Firestore meetings subscription error:', err)
+      );
+
+      let templateInitialized = false;
+      unsubTemplate = subscribeToMomTemplate(
+        uid,
+        (fetchedConfig) => {
+          if (fetchedConfig) {
+            templateInitialized = true;
+            setMomTemplate({ ...DEFAULT_MOM_TEMPLATE, ...fetchedConfig });
+          } else if (!templateInitialized) {
+            templateInitialized = true;
+            void saveMomTemplateToDb(localTemplateSnapshot).catch(() => {});
+          }
+        },
+        (err) => console.error('Firestore MoM template subscription error:', err)
+      );
+
+      let prefsInitialized = false;
+      unsubPrefs = subscribeToAppPrefs(
+        uid,
+        (fetchedPrefs) => {
+          if (fetchedPrefs) {
+            prefsInitialized = true;
+            if (typeof fetchedPrefs.isDarkMode === 'boolean') {
+              setIsDarkMode(fetchedPrefs.isDarkMode);
+            }
+            if (fetchedPrefs.activeTimer !== undefined) {
+              setActiveTimer(fetchedPrefs.activeTimer);
+            }
+            if (Array.isArray(fetchedPrefs.assigneeDirectory)) {
+              setAssigneeDirectory(fetchedPrefs.assigneeDirectory);
+            }
+          } else if (!prefsInitialized) {
+            prefsInitialized = true;
+            void saveAppPrefsToDb({
+              isDarkMode,
+              activeTimer,
+              assigneeDirectory: localAssigneesSnapshot
+            }).catch(() => {});
+          }
+        },
+        (err) => console.error('Firestore app prefs subscription error:', err)
+      );
+    });
 
     return () => {
-      unsubMeetings();
-      unsubTemplate();
-      unsubPrefs();
+      cancelled = true;
+      unsubTasks?.();
+      unsubMeetings?.();
+      unsubTemplate?.();
+      unsubPrefs?.();
     };
-  }, []);
+  }, [isAuthReady, authUser]);
 
   // 2. Navigation & View State
   const [currentView, setCurrentView] = useState<ViewMode>('DASHBOARD');
@@ -1872,6 +1973,37 @@ export default function App() {
     }
   };
 
+  const handleSignOut = async () => {
+    try {
+      await signOutFromFirebase();
+      setToastNotification(null);
+    } catch (err) {
+      console.error('Error signing out from Firebase:', err);
+    }
+  };
+
+  // Show clean loading state while checking Firebase auth session
+  if (!isAuthReady) {
+    return (
+      <div className="h-screen h-dvh w-full bg-[#F7F8FC] dark:bg-[#0B0F1A] flex items-center justify-center">
+        <div className="flex flex-col items-center gap-3 text-slate-500 dark:text-slate-400">
+          <Loader2 className="w-7 h-7 animate-spin text-[#6C47FF]" />
+          <p className="text-xs font-medium">Connecting to Firebase...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Require Google Sign-In so all data saves privately and securely to Firebase Firestore
+  if (!authUser) {
+    return (
+      <FirebaseAuthGate
+        localTaskCount={tasks.length}
+        localMeetingCount={meetings.length}
+      />
+    );
+  }
+
   return (
     <div className="h-screen h-dvh w-full bg-white dark:bg-[#0B0F1A] text-[#1A1D2B] dark:text-slate-100 flex overflow-hidden antialiased selection:bg-[#6C47FF] selection:text-white">
       {/* Left Navigation Sidebar */}
@@ -1913,6 +2045,8 @@ export default function App() {
           onSearchChange={setSearchQuery}
           onSelectTask={handleSelectTask}
           onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
+          authUser={authUser}
+          onSignOut={handleSignOut}
         />
 
         {/* Floating Auto-Sync Notification Banner */}

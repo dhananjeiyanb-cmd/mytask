@@ -1,8 +1,399 @@
 rules_version = '2';
+
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Reusable Hardened Global Helpers
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, key) {
+      return !(key in data) || (data[key] is int || data[key] is float);
+    }
+
+    function isOptionalBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
+    function isOptionalMap(data, key) {
+      return !(key in data) || (data[key] is map && data[key].keys().size() <= 30);
+    }
+
+    function isOptionalStringList(data, key, maxSize) {
+      return !(key in data) || (
+        data[key] is list &&
+        data[key].size() <= maxSize &&
+        (data[key].size() == 0 || (data[key][0] is string && data[key][0].size() <= 5000))
+      );
+    }
+
+    function isOptionalMapList(data, key, maxSize) {
+      return !(key in data) || (
+        data[key] is list &&
+        data[key].size() <= maxSize &&
+        (data[key].size() == 0 || data[key][0] is map)
+      );
+    }
+
+    function isValidActiveTimer(timer) {
+      return timer == null || (
+        timer is map &&
+        timer.keys().hasAll(['taskId', 'startedAtIso', 'startTimeHHMM']) &&
+        timer.keys().hasOnly(['taskId', 'startedAtIso', 'startTimeHHMM']) &&
+        isValidId(timer.taskId) &&
+        timer.startedAtIso is string && timer.startedAtIso.size() <= 64 &&
+        timer.startTimeHHMM is string && timer.startTimeHHMM.size() <= 16
+      );
+    }
+
+    // =========================================================================
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    // =========================================================================
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        data.displayName is string && data.displayName.size() <= 200 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 320 &&
+        isOptionalString(data, 'photoURL', 1000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTask(data, taskId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'description', 'category', 'subcategory',
+          'priority', 'status', 'createdDate', 'dueDate', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'description', 'category', 'subcategory',
+          'priority', 'status', 'assignedTo', 'createdDate', 'startDate',
+          'dueDate', 'reminderDate', 'completionDate', 'estimatedTimeHours',
+          'actualTimeHours', 'followUpRequired', 'followUpDate', 'contact',
+          'placement', 'innovation', 'relatedOrganization', 'relatedEvent',
+          'notes', 'attachments', 'workSessions', 'activityLogs', 'recurrence',
+          'isArchived', 'googleCalendarEventId', 'googleCalendarLink',
+          'googleTaskId', 'googleSyncEmail', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == taskId &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 500 &&
+        data.description is string && data.description.size() <= 20000 &&
+        data.category in [
+          'TOP_PRIORITY', 'DEPARTMENT_WORK', 'FOLLOW_UPS',
+          'INSTITUTIONAL_WORK', 'INNOVATION_HUB', 'PERSONAL_WORK', 'HOME_WORKS'
+        ] &&
+        data.subcategory is string && data.subcategory.size() <= 100 &&
+        data.priority in ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] &&
+        data.status in ['NEW', 'PENDING', 'IN_PROGRESS', 'COMPLETED', 'ON_HOLD', 'OVERDUE', 'CANCELLED'] &&
+        data.createdDate is string && data.createdDate.size() <= 32 &&
+        data.dueDate is string && data.dueDate.size() <= 32 &&
+        isOptionalString(data, 'assignedTo', 300) &&
+        isOptionalString(data, 'startDate', 32) &&
+        isOptionalString(data, 'reminderDate', 32) &&
+        isOptionalString(data, 'completionDate', 32) &&
+        isOptionalNumber(data, 'estimatedTimeHours') &&
+        isOptionalNumber(data, 'actualTimeHours') &&
+        isOptionalBool(data, 'followUpRequired') &&
+        isOptionalString(data, 'followUpDate', 32) &&
+        isOptionalMap(data, 'contact') &&
+        isOptionalMap(data, 'placement') &&
+        isOptionalMap(data, 'innovation') &&
+        isOptionalString(data, 'relatedOrganization', 300) &&
+        isOptionalString(data, 'relatedEvent', 300) &&
+        isOptionalStringList(data, 'notes', 200) &&
+        isOptionalMapList(data, 'attachments', 50) &&
+        isOptionalMapList(data, 'workSessions', 500) &&
+        isOptionalMapList(data, 'activityLogs', 500) &&
+        (!('recurrence' in data) || data.recurrence in ['NONE', 'DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY', 'CUSTOM']) &&
+        isOptionalBool(data, 'isArchived') &&
+        isOptionalString(data, 'googleCalendarEventId', 256) &&
+        isOptionalString(data, 'googleCalendarLink', 1000) &&
+        isOptionalString(data, 'googleTaskId', 256) &&
+        isOptionalString(data, 'googleSyncEmail', 320) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMeetingNote(data, meetingId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'refNumber', 'title', 'date', 'startTime', 'endTime',
+          'venue', 'chairperson', 'department', 'attendees', 'agenda', 'summary',
+          'points', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'refNumber', 'title', 'date', 'startTime', 'endTime',
+          'venue', 'chairperson', 'department', 'attendees', 'agenda', 'summary',
+          'points', 'nextMeetingDate', 'preparedBy', 'approvedBy',
+          'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == meetingId &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.refNumber is string && data.refNumber.size() <= 100 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 500 &&
+        data.date is string && data.date.size() <= 32 &&
+        data.startTime is string && data.startTime.size() <= 16 &&
+        data.endTime is string && data.endTime.size() <= 16 &&
+        data.venue is string && data.venue.size() <= 300 &&
+        data.chairperson is string && data.chairperson.size() <= 200 &&
+        data.department is string && data.department.size() <= 200 &&
+        data.attendees is list && data.attendees.size() <= 200 &&
+        (data.attendees.size() == 0 || (data.attendees[0] is string && data.attendees[0].size() <= 200)) &&
+        data.agenda is string && data.agenda.size() <= 10000 &&
+        data.summary is string && data.summary.size() <= 20000 &&
+        data.points is list && data.points.size() <= 300 &&
+        (data.points.size() == 0 || data.points[0] is map) &&
+        isOptionalString(data, 'nextMeetingDate', 32) &&
+        isOptionalString(data, 'preparedBy', 200) &&
+        isOptionalString(data, 'approvedBy', 200) &&
+        isOptionalString(data, 'createdAtIso', 64) &&
+        isOptionalString(data, 'updatedAtIso', 64) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMomTemplate(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'organizationName', 'departmentLine', 'documentTitle',
+          'headerAlignment', 'layoutPreset', 'footerNote', 'preparedByLabel',
+          'approvedByLabel', 'showAttendeeList', 'showSummarySection',
+          'showSignatories', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'organizationName', 'departmentLine', 'documentTitle',
+          'headerAlignment', 'headerImageDataUrl', 'headerImageName',
+          'headerHtmlContent', 'headerHtmlFileName', 'layoutPreset',
+          'customFormatContent', 'customFormatFileName', 'footerNote',
+          'preparedByLabel', 'approvedByLabel', 'showAttendeeList',
+          'showSummarySection', 'showSignatories', 'updatedAtIso',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.organizationName is string && data.organizationName.size() <= 300 &&
+        data.departmentLine is string && data.departmentLine.size() <= 300 &&
+        data.documentTitle is string && data.documentTitle.size() <= 300 &&
+        data.headerAlignment in ['left', 'center'] &&
+        isOptionalString(data, 'headerImageDataUrl', 500000) &&
+        isOptionalString(data, 'headerImageName', 300) &&
+        isOptionalString(data, 'headerHtmlContent', 200000) &&
+        isOptionalString(data, 'headerHtmlFileName', 300) &&
+        data.layoutPreset in ['FORMAL_TABLE', 'EXECUTIVE_BRIEF', 'CUSTOM_TEMPLATE'] &&
+        isOptionalString(data, 'customFormatContent', 200000) &&
+        isOptionalString(data, 'customFormatFileName', 300) &&
+        data.footerNote is string && data.footerNote.size() <= 1000 &&
+        data.preparedByLabel is string && data.preparedByLabel.size() <= 200 &&
+        data.approvedByLabel is string && data.approvedByLabel.size() <= 200 &&
+        data.showAttendeeList is bool &&
+        data.showSummarySection is bool &&
+        data.showSignatories is bool &&
+        isOptionalString(data, 'updatedAtIso', 64) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAppPrefs(data, userId) {
+      return data.keys().hasAll(['ownerId', 'isDarkMode', 'assigneeDirectory', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'isDarkMode', 'activeTimer', 'assigneeDirectory', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.isDarkMode is bool &&
+        (!('activeTimer' in data) || isValidActiveTimer(data.activeTimer)) &&
+        data.assigneeDirectory is list && data.assigneeDirectory.size() <= 500 &&
+        (data.assigneeDirectory.size() == 0 || data.assigneeDirectory[0] is map) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    // 1. User Profiles (Strict PII Isolation — Owner-only get/create/update, no list)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt']);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    // 2. Tasks (Tasks, Follow-ups, Daily Working Sessions, Notes, Attachments)
     match /tasks/{taskId} {
-      allow read, write: if true;
+      allow get: if isVerifiedUser() && isValidId(taskId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() &&
+        isValidId(taskId) &&
+        isValidTask(incoming(), taskId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(taskId) &&
+        isValidTask(incoming(), taskId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Status or archive toggle
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'completionDate', 'isArchived', 'activityLogs', 'updatedAt'
+          ]) ||
+          // Action 2: Daily Working session / notes / attachments / follow-up log update
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'completionDate', 'actualTimeHours', 'workSessions',
+            'notes', 'attachments', 'contact', 'followUpDate', 'followUpRequired',
+            'activityLogs', 'updatedAt'
+          ]) ||
+          // Action 3: Full task detail & Google Calendar / Tasks sync update
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'category', 'subcategory', 'priority',
+            'status', 'assignedTo', 'createdDate', 'startDate', 'dueDate',
+            'reminderDate', 'completionDate', 'estimatedTimeHours',
+            'actualTimeHours', 'followUpRequired', 'followUpDate', 'contact',
+            'placement', 'innovation', 'relatedOrganization', 'relatedEvent',
+            'notes', 'attachments', 'workSessions', 'activityLogs', 'recurrence',
+            'isArchived', 'googleCalendarEventId', 'googleCalendarLink',
+            'googleTaskId', 'googleSyncEmail', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedUser() && isValidId(taskId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 3. Meeting Notes (Minutes of Meeting / MoM)
+    match /meetings/{meetingId} {
+      allow get: if isVerifiedUser() && isValidId(meetingId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() &&
+        isValidId(meetingId) &&
+        isValidMeetingNote(incoming(), meetingId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(meetingId) &&
+        isValidMeetingNote(incoming(), meetingId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Update meeting points (task/follow-up/calendar links)
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'points', 'updatedAtIso', 'updatedAt'
+          ]) ||
+          // Action 2: Edit full meeting note details
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'refNumber', 'title', 'date', 'startTime', 'endTime', 'venue',
+            'chairperson', 'department', 'attendees', 'agenda', 'summary',
+            'points', 'nextMeetingDate', 'preparedBy', 'approvedBy',
+            'createdAtIso', 'updatedAtIso', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedUser() && isValidId(meetingId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 4. MoM Report Format & Uploaded Header Files (Keyed by userId)
+    match /momTemplates/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidMomTemplate(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidMomTemplate(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'organizationName', 'departmentLine', 'documentTitle',
+          'headerAlignment', 'headerImageDataUrl', 'headerImageName',
+          'headerHtmlContent', 'headerHtmlFileName', 'layoutPreset',
+          'customFormatContent', 'customFormatFileName', 'footerNote',
+          'preparedByLabel', 'approvedByLabel', 'showAttendeeList',
+          'showSummarySection', 'showSignatories', 'updatedAtIso', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    // 5. Workspace Preferences, Active Timer & Assignee Email Directory (Keyed by userId)
+    match /appPrefs/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidAppPrefs(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidAppPrefs(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Theme toggle
+          incoming().diff(existing()).affectedKeys().hasOnly(['isDarkMode', 'updatedAt']) ||
+          // Action 2: Active Daily Working timer update
+          incoming().diff(existing()).affectedKeys().hasOnly(['activeTimer', 'updatedAt']) ||
+          // Action 3: Assignee Email Directory update
+          incoming().diff(existing()).affectedKeys().hasOnly(['assigneeDirectory', 'updatedAt']) ||
+          // Action 4: Combined preferences update
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'isDarkMode', 'activeTimer', 'assigneeDirectory', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(userId) && isOwner(userId);
     }
   }
 }

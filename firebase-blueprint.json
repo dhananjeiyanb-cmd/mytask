@@ -1,20 +1,494 @@
 {
   "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile linked to Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the user."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "User display name."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 320,
+          "description": "Verified user email address."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Optional profile avatar URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
     "Task": {
-      "collectionName": "tasks",
-      "fields": {
-        "title": { "type": "string" },
-        "description": { "type": "string" },
-        "category": { "type": "string" },
-        "subcategory": { "type": "string" },
-        "priority": { "type": "string" },
-        "status": { "type": "string" },
-        "assignedTo": { "type": "string" },
-        "createdDate": { "type": "string" },
-        "startDate": { "type": "string" },
-        "dueDate": { "type": "string" },
-        "isArchived": { "type": "boolean" }
-      }
+      "title": "Task",
+      "description": "Executive task, follow-up, placement, innovation project, and daily working session record owned by a user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique task identifier."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the task owner."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Title of the task."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 20000,
+          "description": "Detailed task description."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "TOP_PRIORITY",
+            "DEPARTMENT_WORK",
+            "FOLLOW_UPS",
+            "INSTITUTIONAL_WORK",
+            "INNOVATION_HUB",
+            "PERSONAL_WORK",
+            "HOME_WORKS"
+          ],
+          "description": "Primary task category."
+        },
+        "subcategory": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Task subcategory."
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW"],
+          "description": "Priority level."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["NEW", "PENDING", "IN_PROGRESS", "COMPLETED", "ON_HOLD", "OVERDUE", "CANCELLED"],
+          "description": "Current workflow status."
+        },
+        "assignedTo": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "startDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "dueDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "reminderDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "completionDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "estimatedTimeHours": {
+          "type": "number"
+        },
+        "actualTimeHours": {
+          "type": "number"
+        },
+        "followUpRequired": {
+          "type": "boolean"
+        },
+        "followUpDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "contact": {
+          "type": "object"
+        },
+        "placement": {
+          "type": "object"
+        },
+        "innovation": {
+          "type": "object"
+        },
+        "relatedOrganization": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "relatedEvent": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "notes": {
+          "type": "array",
+          "description": "Bounded list of task notes (max 200)."
+        },
+        "attachments": {
+          "type": "array",
+          "description": "Bounded list of document metadata attachments (max 50)."
+        },
+        "workSessions": {
+          "type": "array",
+          "description": "Bounded list of Daily Working time log sessions (max 500)."
+        },
+        "activityLogs": {
+          "type": "array",
+          "description": "Bounded audit trail of task actions (max 500)."
+        },
+        "recurrence": {
+          "type": "string",
+          "enum": ["NONE", "DAILY", "WEEKLY", "MONTHLY", "YEARLY", "CUSTOM"]
+        },
+        "isArchived": {
+          "type": "boolean"
+        },
+        "googleCalendarEventId": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "googleCalendarLink": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "googleTaskId": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "googleSyncEmail": {
+          "type": "string",
+          "maxLength": 320
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "description",
+        "category",
+        "subcategory",
+        "priority",
+        "status",
+        "createdDate",
+        "dueDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MeetingNote": {
+      "title": "MeetingNote",
+      "description": "Minutes of Meeting (MoM) document with discussion points, action items, follow-ups, and Google Calendar assignments.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "refNumber": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "startTime": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "endTime": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "venue": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "chairperson": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "attendees": {
+          "type": "array",
+          "description": "Bounded list of meeting attendees (max 200)."
+        },
+        "agenda": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "points": {
+          "type": "array",
+          "description": "Bounded list of structured MoM points (max 300)."
+        },
+        "nextMeetingDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "preparedBy": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "approvedBy": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAtIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "updatedAtIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "refNumber",
+        "title",
+        "date",
+        "startTime",
+        "endTime",
+        "venue",
+        "chairperson",
+        "department",
+        "attendees",
+        "agenda",
+        "summary",
+        "points",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MomTemplate": {
+      "title": "MomTemplate",
+      "description": "Per-user Minutes of Meeting print format, layout preset, and uploaded letterhead header configuration.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "organizationName": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "departmentLine": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "documentTitle": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "headerAlignment": {
+          "type": "string",
+          "enum": ["left", "center"]
+        },
+        "headerImageDataUrl": {
+          "type": "string",
+          "maxLength": 500000
+        },
+        "headerImageName": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "headerHtmlContent": {
+          "type": "string",
+          "maxLength": 200000
+        },
+        "headerHtmlFileName": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "layoutPreset": {
+          "type": "string",
+          "enum": ["FORMAL_TABLE", "EXECUTIVE_BRIEF", "CUSTOM_TEMPLATE"]
+        },
+        "customFormatContent": {
+          "type": "string",
+          "maxLength": 200000
+        },
+        "customFormatFileName": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "footerNote": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "preparedByLabel": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "approvedByLabel": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "showAttendeeList": {
+          "type": "boolean"
+        },
+        "showSummarySection": {
+          "type": "boolean"
+        },
+        "showSignatories": {
+          "type": "boolean"
+        },
+        "updatedAtIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "organizationName",
+        "departmentLine",
+        "documentTitle",
+        "headerAlignment",
+        "layoutPreset",
+        "footerNote",
+        "preparedByLabel",
+        "approvedByLabel",
+        "showAttendeeList",
+        "showSummarySection",
+        "showSignatories",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AppPrefs": {
+      "title": "AppPrefs",
+      "description": "Per-user workspace preferences including theme mode, active Daily Working timer, and saved Team Assignee Email Directory.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isDarkMode": {
+          "type": "boolean"
+        },
+        "activeTimer": {
+          "type": "object",
+          "description": "Currently active work session timer or null."
+        },
+        "assigneeDirectory": {
+          "type": "array",
+          "description": "Bounded list of saved colleague email IDs for Meeting Notes Google Calendar dropdown (max 500)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "isDarkMode", "assigneeDirectory", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-isolated user profile documents keyed by Firebase Auth UID."
+    },
+    "/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/Task" },
+      "description": "User-owned tasks, follow-ups, daily working sessions, notes, and attachments."
+    },
+    "/meetings/{meetingId}": {
+      "schema": { "$ref": "#/entities/MeetingNote" },
+      "description": "User-owned Minutes of Meeting (MoM) documents and action points."
+    },
+    "/momTemplates/{userId}": {
+      "schema": { "$ref": "#/entities/MomTemplate" },
+      "description": "User-owned MoM report template and uploaded header configuration keyed by UID."
+    },
+    "/appPrefs/{userId}": {
+      "schema": { "$ref": "#/entities/AppPrefs" },
+      "description": "User-owned workspace preferences, live timer state, and assignee email directory keyed by UID."
     }
   }
 }
