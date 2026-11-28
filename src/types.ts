@@ -93,6 +93,64 @@ export interface WorkSession {
   createdAt: string;
 }
 
+export type MeetingPointType = 'DISCUSSION' | 'ACTION_ITEM' | 'FOLLOW_UP' | 'DECISION';
+
+export interface MeetingPoint {
+  id: string;
+  text: string;
+  type: MeetingPointType;
+  owner?: string;
+  dueDate?: string;
+  priority?: Priority;
+  remarks?: string;
+  addedToTaskId?: string;
+  addedToFollowUpId?: string;
+}
+
+export interface MeetingNote {
+  id: string;                 // e.g., MOM-2026-001
+  refNumber: string;
+  title: string;
+  date: string;               // YYYY-MM-DD
+  startTime: string;          // HH:mm
+  endTime: string;            // HH:mm
+  venue: string;
+  chairperson: string;
+  department: string;
+  attendees: string[];
+  agenda: string;
+  summary: string;
+  points: MeetingPoint[];
+  nextMeetingDate?: string;
+  preparedBy?: string;
+  approvedBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type MomLayoutPreset = 'FORMAL_TABLE' | 'EXECUTIVE_BRIEF' | 'CUSTOM_TEMPLATE';
+
+export interface MomTemplateConfig {
+  organizationName: string;
+  departmentLine: string;
+  documentTitle: string;
+  headerAlignment: 'left' | 'center';
+  headerImageDataUrl?: string;
+  headerImageName?: string;
+  headerHtmlContent?: string;
+  headerHtmlFileName?: string;
+  layoutPreset: MomLayoutPreset;
+  customFormatContent?: string;
+  customFormatFileName?: string;
+  footerNote: string;
+  preparedByLabel: string;
+  approvedByLabel: string;
+  showAttendeeList: boolean;
+  showSummarySection: boolean;
+  showSignatories: boolean;
+  updatedAt?: string;
+}
+
 export interface Attachment {
   id: string;
   name: string;
@@ -212,6 +270,7 @@ export interface NotificationItem {
 export type ViewMode = 
   | 'DASHBOARD'
   | 'DAILY_WORKING'
+  | 'MEETING_NOTES'
   | 'MY_TASKS'
   | 'TOP_PRIORITY'
   | 'DEPARTMENT_WORK'

@@ -1,6 +1,16 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { CheckCircle2, X, AlertCircle } from 'lucide-react';
-import { Task, ViewMode, MainCategory, TaskStatus, Attachment, WorkSession } from './types';
+import {
+  Task,
+  ViewMode,
+  MainCategory,
+  TaskStatus,
+  Attachment,
+  WorkSession,
+  MeetingNote,
+  MeetingPoint,
+  MomTemplateConfig
+} from './types';
 import { isLegacyDummyTask } from './data/initialTasks';
 import { 
   syncTaskStatusesWithDates, 
@@ -8,12 +18,18 @@ import {
   getTodayFormatted,
   generateTaskId
 } from './utils/taskUtils';
+import { DEFAULT_MOM_TEMPLATE } from './utils/momUtils';
 import {
   subscribeToTasks,
   saveTaskToDb,
   batchSaveTasksToDb,
   deleteTaskFromDb,
-  clearAllTasksFromDb
+  clearAllTasksFromDb,
+  subscribeToMeetings,
+  saveMeetingToDb,
+  deleteMeetingFromDb,
+  subscribeToMomTemplate,
+  saveMomTemplateToDb
 } from './lib/firebase';
 import {
   checkMysqlStatus,
@@ -27,6 +43,7 @@ import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
 import { DashboardView } from './components/DashboardView';
 import { DailyWorkingView, ActiveTimerState, formatMinutesToReadable } from './components/DailyWorkingView';
+import { MeetingNotesView } from './components/MeetingNotesView';
 import { RightSchedulePanel } from './components/RightSchedulePanel';
 import { MyTasksView } from './components/MyTasksView';
 import { DepartmentDashboardView } from './components/DepartmentDashboardView';
@@ -46,6 +63,8 @@ import { AwsMysqlModal } from './components/AwsMysqlModal';
 const STORAGE_KEY = 'exec_portal_tasks_v2';
 const LEGACY_STORAGE_KEY = 'exec_portal_tasks_v1';
 const ACTIVE_TIMER_KEY = 'exec_portal_active_timer_v1';
+const MEETINGS_STORAGE_KEY = 'exec_portal_meetings_v1';
+const MOM_TEMPLATE_STORAGE_KEY = 'exec_portal_mom_template_v1';
 
 export default function App() {
   // 1. Live Task State connected to Firestore (+ AWS MySQL when connected) — starts completely clean with zero dummy data
@@ -69,6 +88,36 @@ export default function App() {
   const [isLoadingDb, setIsLoadingDb] = useState<boolean>(true);
   const isMysqlConnectedRef = useRef<boolean>(false);
   const isPurgingLegacyRef = useRef<boolean>(false);
+  const tasksRef = useRef<Task[]>(tasks);
+
+  useEffect(() => {
+    tasksRef.current = tasks;
+  }, [tasks]);
+
+  // 1b. Meeting Notes (MoM) & Custom MoM Template / Header Config State
+  const [meetings, setMeetings] = useState<MeetingNote[]>(() => {
+    try {
+      const cached = localStorage.getItem(MEETINGS_STORAGE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+
+  const [momTemplate, setMomTemplate] = useState<MomTemplateConfig>(() => {
+    try {
+      const cached = localStorage.getItem(MOM_TEMPLATE_STORAGE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (parsed && typeof parsed === 'object') {
+          return { ...DEFAULT_MOM_TEMPLATE, ...parsed };
+        }
+      }
+    } catch {}
+    return DEFAULT_MOM_TEMPLATE;
+  });
 
   // Detect AWS MySQL connection status so every fresh task automatically syncs to MySQL when configured
   const refreshMysqlStatus = async () => {
@@ -184,6 +233,42 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
+  // Subscribe to Meeting Notes & MoM Template Settings in Firestore + sync localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(MEETINGS_STORAGE_KEY, JSON.stringify(meetings));
+    } catch {}
+  }, [meetings]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(MOM_TEMPLATE_STORAGE_KEY, JSON.stringify(momTemplate));
+    } catch {}
+  }, [momTemplate]);
+
+  useEffect(() => {
+    const unsubMeetings = subscribeToMeetings(
+      (fetchedMeetings) => {
+        setMeetings(fetchedMeetings || []);
+      },
+      (err) => console.error('Firestore meetings subscription error:', err)
+    );
+
+    const unsubTemplate = subscribeToMomTemplate(
+      (fetchedConfig) => {
+        if (fetchedConfig) {
+          setMomTemplate({ ...DEFAULT_MOM_TEMPLATE, ...fetchedConfig });
+        }
+      },
+      (err) => console.error('Firestore MoM template subscription error:', err)
+    );
+
+    return () => {
+      unsubMeetings();
+      unsubTemplate();
+    };
+  }, []);
+
   // 2. Navigation & View State
   const [currentView, setCurrentView] = useState<ViewMode>('DASHBOARD');
   const [selectedCategory, setSelectedCategory] = useState<MainCategory | undefined>(undefined);
@@ -242,6 +327,7 @@ export default function App() {
 
   const [isNotificationOpen, setIsNotificationOpen] = useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'GENERAL' | 'MOM_TEMPLATE'>('GENERAL');
   const [isMysqlModalOpen, setIsMysqlModalOpen] = useState<boolean>(false);
   const [isGoogleCalendarOpen, setIsGoogleCalendarOpen] = useState<boolean>(false);
   const [isGoogleTasksOpen, setIsGoogleTasksOpen] = useState<boolean>(false);
@@ -901,6 +987,209 @@ export default function App() {
     }
   };
 
+  // =========================================================================
+  // Meeting Notes (MoM), Template Settings & Point -> Task / Follow-up Handlers
+  // =========================================================================
+  const handleSaveMeeting = async (meeting: MeetingNote) => {
+    setMeetings(prev => {
+      const exists = prev.some(m => m.id === meeting.id);
+      const next = exists
+        ? prev.map(m => (m.id === meeting.id ? meeting : m))
+        : [meeting, ...prev];
+      return next.sort((a, b) =>
+        `${b.date} ${b.startTime}`.localeCompare(`${a.date} ${a.startTime}`)
+      );
+    });
+    try {
+      await saveMeetingToDb(meeting);
+      showToast(`Meeting "${meeting.title}" (${meeting.refNumber}) saved to database!`, 'success');
+    } catch (err: any) {
+      console.error('Error saving meeting note to Firestore:', err);
+      showToast(`Failed to save meeting note: ${err?.message || 'Database error'}`, 'error');
+    }
+  };
+
+  const handleDeleteMeeting = async (meetingId: string) => {
+    setMeetings(prev => prev.filter(m => m.id !== meetingId));
+    try {
+      await deleteMeetingFromDb(meetingId);
+      showToast('Meeting note deleted from database.', 'info');
+    } catch (err: any) {
+      console.error('Error deleting meeting note:', err);
+      showToast('Failed to delete meeting note from database.', 'error');
+    }
+  };
+
+  const handleSaveMomTemplate = async (config: MomTemplateConfig) => {
+    const merged: MomTemplateConfig = {
+      ...DEFAULT_MOM_TEMPLATE,
+      ...config,
+      updatedAt: new Date().toISOString()
+    };
+    setMomTemplate(merged);
+    try {
+      localStorage.setItem(MOM_TEMPLATE_STORAGE_KEY, JSON.stringify(merged));
+    } catch {}
+    try {
+      await saveMomTemplateToDb(merged);
+      showToast('MoM format template & header files saved to database!', 'success');
+    } catch (err: any) {
+      console.error('Error saving MoM template to Firestore:', err);
+      showToast(`Saved locally, but cloud sync failed: ${err?.message || 'Check file size'}`, 'error');
+    }
+  };
+
+  const allocateUniqueTaskId = (): string => {
+    const currentList = tasksRef.current;
+    let newId = generateTaskId(currentList);
+    while (currentList.some(t => t.id === newId)) {
+      newId = generateTaskId([...currentList, { id: newId } as Task]);
+    }
+    return newId;
+  };
+
+  const handleConvertPointToTask = async (
+    meeting: MeetingNote,
+    point: MeetingPoint
+  ): Promise<string | undefined> => {
+    if (point.addedToTaskId) return point.addedToTaskId;
+
+    const newId = allocateUniqueTaskId();
+    const newTask: Task = {
+      id: newId,
+      title: point.text,
+      description: `Action item from Meeting: ${meeting.title} (${meeting.refNumber || meeting.id})${meeting.date ? ` on ${meeting.date}` : ''}.${point.remarks ? `\nRemarks: ${point.remarks}` : ''}`,
+      category: 'DEPARTMENT_WORK',
+      subcategory: 'Department Meetings',
+      priority: point.priority || 'MEDIUM',
+      status: 'NEW',
+      createdDate: getTodayFormatted(),
+      dueDate: point.dueDate || meeting.date || getTodayFormatted(),
+      assignedTo: point.owner || meeting.chairperson || '',
+      relatedOrganization: meeting.department || meeting.venue || '',
+      estimatedTimeHours: 1,
+      isArchived: false,
+      recurrence: 'NONE',
+      notes: [
+        `Origin: MoM ${meeting.refNumber || meeting.id} — ${meeting.title}`,
+        ...(point.remarks ? [`Remarks: ${point.remarks}`] : [])
+      ],
+      activityLogs: [
+        {
+          id: `act_${Date.now()}`,
+          action: 'Created',
+          description: `Converted from meeting note "${meeting.title}" (${meeting.refNumber || meeting.id}).`,
+          timestamp: new Date().toLocaleString()
+        }
+      ]
+    };
+
+    tasksRef.current = [newTask, ...tasksRef.current];
+    setTasks(prev => [newTask, ...prev.filter(t => t.id !== newTask.id)]);
+
+    const updatedMeeting: MeetingNote = {
+      ...meeting,
+      updatedAt: new Date().toISOString(),
+      points: (meeting.points || []).map(p =>
+        p.id === point.id ? { ...p, addedToTaskId: newTask.id } : p
+      )
+    };
+    setMeetings(prev => {
+      const exists = prev.some(m => m.id === updatedMeeting.id);
+      return exists
+        ? prev.map(m => (m.id === updatedMeeting.id ? updatedMeeting : m))
+        : [updatedMeeting, ...prev];
+    });
+
+    try {
+      await persistTaskAuto(newTask);
+      await saveMeetingToDb(updatedMeeting);
+      showToast(`Added "${newTask.title}" to Tasks (${newTask.id}) and saved to database!`, 'success');
+      return newTask.id;
+    } catch (err: any) {
+      console.error('Error converting meeting point to task:', err);
+      showToast(`Failed to save task: ${err?.message || 'Database error'}`, 'error');
+      return undefined;
+    }
+  };
+
+  const handleConvertPointToFollowUp = async (
+    meeting: MeetingNote,
+    point: MeetingPoint
+  ): Promise<string | undefined> => {
+    if (point.addedToFollowUpId) return point.addedToFollowUpId;
+
+    const newId = allocateUniqueTaskId();
+    const followUpDate = point.dueDate || meeting.date || getTodayFormatted();
+    const newFollowUp: Task = {
+      id: newId,
+      title: point.text,
+      description: `Follow-up from Meeting: ${meeting.title} (${meeting.refNumber || meeting.id})${meeting.date ? ` on ${meeting.date}` : ''}.${point.remarks ? `\nRemarks: ${point.remarks}` : ''}`,
+      category: 'FOLLOW_UPS',
+      subcategory: 'Faculty Follow-up',
+      priority: point.priority || 'HIGH',
+      status: 'PENDING',
+      createdDate: getTodayFormatted(),
+      dueDate: followUpDate,
+      assignedTo: point.owner || meeting.chairperson || '',
+      relatedOrganization: meeting.department || meeting.venue || '',
+      followUpRequired: true,
+      followUpDate,
+      contact: {
+        personName: point.owner || meeting.chairperson || 'Meeting Participant',
+        departmentOrOrg: meeting.department || meeting.venue || meeting.title,
+        contactType: 'In-Person',
+        lastContactedDate: meeting.date || getTodayFormatted(),
+        nextFollowUpDate: followUpDate,
+        notes: point.remarks || `Follow-up logged from MoM ${meeting.refNumber || meeting.id}: ${point.text}`,
+        status: 'Pending'
+      },
+      estimatedTimeHours: 1,
+      isArchived: false,
+      recurrence: 'NONE',
+      notes: [
+        `Origin: MoM ${meeting.refNumber || meeting.id} — ${meeting.title}`,
+        ...(point.remarks ? [`Remarks: ${point.remarks}`] : [])
+      ],
+      activityLogs: [
+        {
+          id: `act_${Date.now()}`,
+          action: 'Follow-up Logged',
+          description: `Converted from meeting note "${meeting.title}" (${meeting.refNumber || meeting.id}).`,
+          timestamp: new Date().toLocaleString()
+        }
+      ]
+    };
+
+    tasksRef.current = [newFollowUp, ...tasksRef.current];
+    setTasks(prev => [newFollowUp, ...prev.filter(t => t.id !== newFollowUp.id)]);
+
+    const updatedMeeting: MeetingNote = {
+      ...meeting,
+      updatedAt: new Date().toISOString(),
+      points: (meeting.points || []).map(p =>
+        p.id === point.id ? { ...p, addedToFollowUpId: newFollowUp.id } : p
+      )
+    };
+    setMeetings(prev => {
+      const exists = prev.some(m => m.id === updatedMeeting.id);
+      return exists
+        ? prev.map(m => (m.id === updatedMeeting.id ? updatedMeeting : m))
+        : [updatedMeeting, ...prev];
+    });
+
+    try {
+      await persistTaskAuto(newFollowUp);
+      await saveMeetingToDb(updatedMeeting);
+      showToast(`Added "${newFollowUp.title}" to Follow-ups (${newFollowUp.id}) and saved to database!`, 'success');
+      return newFollowUp.id;
+    } catch (err: any) {
+      console.error('Error converting meeting point to follow-up:', err);
+      showToast(`Failed to save follow-up: ${err?.message || 'Database error'}`, 'error');
+      return undefined;
+    }
+  };
+
   // Render main content area based on currentView
   const renderMainContent = () => {
     switch (currentView) {
@@ -931,6 +1220,24 @@ export default function App() {
             onUpdateWorkSession={handleUpdateWorkSession}
             onDeleteWorkSession={handleDeleteWorkSession}
             onSelectTask={handleSelectTask}
+            onShowToast={showToast}
+          />
+        );
+
+      case 'MEETING_NOTES':
+        return (
+          <MeetingNotesView
+            meetings={meetings}
+            momTemplate={momTemplate}
+            onSaveMeeting={handleSaveMeeting}
+            onDeleteMeeting={handleDeleteMeeting}
+            onConvertPointToTask={handleConvertPointToTask}
+            onConvertPointToFollowUp={handleConvertPointToFollowUp}
+            onSelectTaskById={handleSelectTaskById}
+            onOpenMomSettings={() => {
+              setSettingsInitialTab('MOM_TEMPLATE');
+              setIsSettingsOpen(true);
+            }}
             onShowToast={showToast}
           />
         );
@@ -1060,6 +1367,7 @@ export default function App() {
         onNavigateCategory={handleNavigateToCategory}
         selectedCategory={selectedCategory}
         tasks={tasks}
+        meetingsCount={meetings.length}
         activeTimer={activeTimer}
         onQuickAdd={handleQuickAdd}
         onOpenGoogleCalendar={() => setIsGoogleCalendarOpen(true)}
@@ -1074,7 +1382,10 @@ export default function App() {
           tasks={tasks}
           unreadNotificationCount={notifications.length}
           onOpenNotifications={() => setIsNotificationOpen(true)}
-          onOpenSettings={() => setIsSettingsOpen(true)}
+          onOpenSettings={() => {
+            setSettingsInitialTab('GENERAL');
+            setIsSettingsOpen(true);
+          }}
           onOpenMysqlModal={() => setIsMysqlModalOpen(true)}
           onOpenGoogleCalendar={() => setIsGoogleCalendarOpen(true)}
           onOpenGoogleTasks={() => setIsGoogleTasksOpen(true)}
@@ -1182,8 +1493,11 @@ export default function App() {
       {/* Settings Modal */}
       <SettingsModal
         isOpen={isSettingsOpen}
+        initialTab={settingsInitialTab}
         onClose={() => setIsSettingsOpen(false)}
         tasks={tasks}
+        momTemplate={momTemplate}
+        onSaveMomTemplate={handleSaveMomTemplate}
         onImportData={handleImportTasks}
         onClearAllData={handleClearAllData}
         onAddAllToDb={handleAddAllToDatabase}

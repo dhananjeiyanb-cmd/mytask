@@ -4,6 +4,7 @@ import {
   Star,
   Calendar,
   Clock,
+  FileText,
   Kanban,
   BarChart3,
   Plus,
@@ -19,6 +20,7 @@ interface SidebarProps {
   onNavigateCategory?: (category: MainCategory) => void;
   selectedCategory?: MainCategory;
   tasks?: Task[];
+  meetingsCount?: number;
   activeTimer?: ActiveTimerState | null;
   onQuickAdd?: (categoryPreset?: string) => void;
   onOpenGoogleCalendar?: () => void;
@@ -33,6 +35,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onViewChange,
   onNavigateView,
   tasks = [],
+  meetingsCount = 0,
   activeTimer,
   onQuickAdd = () => {},
   isOpen = false,
@@ -60,6 +63,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'MY_TASKS', label: 'All Tasks', icon: Inbox, count: tasks.filter(t => !t.isArchived && t.status !== 'COMPLETED').length || undefined },
     { id: 'DASHBOARD', label: 'Today Task', icon: Star },
     { id: 'DAILY_WORKING', label: 'Daily Working', icon: Clock, isRecording: Boolean(activeTimer) },
+    { id: 'MEETING_NOTES', label: 'Meeting Notes', icon: FileText, count: meetingsCount || undefined },
     { id: 'CALENDAR', label: 'Upcoming', icon: Calendar },
     { id: 'KANBAN', label: 'Kanban Board', icon: Kanban },
     { id: 'REPORTS', label: 'Reports', icon: BarChart3 },

@@ -42,8 +42,21 @@
   aside, header, .no-print {
     display: none !important;
   }
-  main {
+  html, body, #root, main {
+    height: auto !important;
     overflow: visible !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
     padding: 0 !important;
+    margin: 0 !important;
+  }
+  .mom-printable-sheet {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+    border-radius: 0 !important;
   }
 }

@@ -8,12 +8,10 @@ import {
   updateDoc, 
   deleteDoc, 
   onSnapshot,
-  writeBatch,
-  query,
-  orderBy
+  writeBatch
 } from 'firebase/firestore';
 import firebaseConfigData from '../../firebase-applet-config.json';
-import { Task } from '../types';
+import { Task, MeetingNote, MomTemplateConfig } from '../types';
 
 const firebaseConfig = {
   apiKey: firebaseConfigData.apiKey,
@@ -32,6 +30,15 @@ export const db = dbId && dbId !== '(default)'
   : getFirestore(app);
 
 const TASKS_COLLECTION = 'tasks';
+const MOM_SETTINGS_DOC_ID = '__MOM_SETTINGS__';
+
+const isNonTaskRecord = (docId: string, data: any): boolean => {
+  return (
+    docId === MOM_SETTINGS_DOC_ID ||
+    data?._recordType === 'MEETING_NOTE' ||
+    data?._recordType === 'MOM_SETTINGS'
+  );
+};
 
 export const subscribeToTasks = (onUpdate: (tasks: Task[]) => void, onError?: (err: Error) => void) => {
   const tasksRef = collection(db, TASKS_COLLECTION);
@@ -41,6 +48,7 @@ export const subscribeToTasks = (onUpdate: (tasks: Task[]) => void, onError?: (e
       const tasks: Task[] = [];
       snapshot.forEach((docSnap) => {
         const data = docSnap.data();
+        if (isNonTaskRecord(docSnap.id, data)) return;
         tasks.push({
           id: docSnap.id,
           ...data
@@ -60,9 +68,11 @@ export const fetchAllTasksOnce = async (): Promise<Task[]> => {
   const snapshot = await getDocs(tasksRef);
   const tasks: Task[] = [];
   snapshot.forEach((docSnap) => {
+    const data = docSnap.data();
+    if (isNonTaskRecord(docSnap.id, data)) return;
     tasks.push({
       id: docSnap.id,
-      ...docSnap.data()
+      ...data
     } as Task);
   });
   return tasks;
@@ -71,7 +81,6 @@ export const fetchAllTasksOnce = async (): Promise<Task[]> => {
 export const saveTaskToDb = async (task: Task): Promise<void> => {
   if (!task.id) return;
   const taskRef = doc(db, TASKS_COLLECTION, task.id);
-  // Clean undefined properties for Firestore
   const cleanTask = JSON.parse(JSON.stringify(task));
   await setDoc(taskRef, cleanTask, { merge: true });
 };
@@ -79,7 +88,6 @@ export const saveTaskToDb = async (task: Task): Promise<void> => {
 export const batchSaveTasksToDb = async (tasks: Task[]): Promise<number> => {
   if (!tasks || tasks.length === 0) return 0;
   
-  // Firestore batch limit is 500 operations per batch
   const BATCH_SIZE = 400;
   let count = 0;
   
@@ -123,12 +131,88 @@ export const clearAllTasksFromDb = async (tasks?: Task[]): Promise<void> => {
     const chunk = tasksToDelete.slice(i, i + BATCH_SIZE);
     const batch = writeBatch(db);
     for (const t of chunk) {
-      if (t.id) {
+      if (t.id && t.id !== MOM_SETTINGS_DOC_ID) {
         const taskRef = doc(db, TASKS_COLLECTION, t.id);
         batch.delete(taskRef);
       }
     }
     await batch.commit();
   }
+};
+
+// =========================================================================
+// Meeting Notes (MoM) Firestore Persistence
+// =========================================================================
+export const subscribeToMeetings = (
+  onUpdate: (meetings: MeetingNote[]) => void,
+  onError?: (err: Error) => void
+) => {
+  const tasksRef = collection(db, TASKS_COLLECTION);
+  return onSnapshot(
+    tasksRef,
+    (snapshot) => {
+      const meetings: MeetingNote[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data();
+        if (data?._recordType === 'MEETING_NOTE') {
+          const { _recordType, ...rest } = data;
+          meetings.push({
+            id: docSnap.id,
+            ...rest
+          } as MeetingNote);
+        }
+      });
+      meetings.sort((a, b) => `${b.date} ${b.startTime}`.localeCompare(`${a.date} ${a.startTime}`));
+      onUpdate(meetings);
+    },
+    (err) => {
+      console.error('Error listening to meetings from Firestore:', err);
+      if (onError) onError(err);
+    }
+  );
+};
+
+export const saveMeetingToDb = async (meeting: MeetingNote): Promise<void> => {
+  if (!meeting.id) return;
+  const docRef = doc(db, TASKS_COLLECTION, meeting.id);
+  const cleanPayload = JSON.parse(JSON.stringify({ ...meeting, _recordType: 'MEETING_NOTE' }));
+  await setDoc(docRef, cleanPayload, { merge: true });
+};
+
+export const deleteMeetingFromDb = async (meetingId: string): Promise<void> => {
+  if (!meetingId) return;
+  const docRef = doc(db, TASKS_COLLECTION, meetingId);
+  await deleteDoc(docRef);
+};
+
+// =========================================================================
+// MoM Template & Header Configuration Firestore Persistence
+// =========================================================================
+export const subscribeToMomTemplate = (
+  onUpdate: (config: MomTemplateConfig | null) => void,
+  onError?: (err: Error) => void
+) => {
+  const docRef = doc(db, TASKS_COLLECTION, MOM_SETTINGS_DOC_ID);
+  return onSnapshot(
+    docRef,
+    (docSnap) => {
+      if (docSnap.exists()) {
+        const { _recordType, ...rest } = docSnap.data();
+        onUpdate(rest as MomTemplateConfig);
+      } else {
+        onUpdate(null);
+      }
+    },
+    (err) => {
+      console.error('Error listening to MoM settings from Firestore:', err);
+      if (onError) onError(err);
+    }
+  );
+};
+
+export const saveMomTemplateToDb = async (config: MomTemplateConfig): Promise<void> => {
+  const docRef = doc(db, TASKS_COLLECTION, MOM_SETTINGS_DOC_ID);
+  const cleanPayload = JSON.parse(JSON.stringify({ ...config, _recordType: 'MOM_SETTINGS' }));
+  await setDoc(docRef, cleanPayload, { merge: true });
 };
 
