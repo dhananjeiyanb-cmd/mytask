@@ -50,10 +50,13 @@ const firebaseConfig = {
 };
 
 export const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfigData.firestoreDatabaseId);
+const configuredDbId = (firebaseConfigData as { firestoreDatabaseId?: string }).firestoreDatabaseId;
+export const db = configuredDbId ? getFirestore(app, configuredDbId) : getFirestore(app);
 export const auth = getAuth(app);
 
-const googleProvider = new GoogleAuthProvider();
+export const googleProvider = new GoogleAuthProvider();
+googleProvider.addScope('https://www.googleapis.com/auth/calendar.events');
+googleProvider.addScope('https://www.googleapis.com/auth/tasks');
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 // ============================================================================
@@ -498,19 +501,23 @@ const getRequiredUid = (): string => {
 };
 
 // ============================================================================
-// 6. Firebase Authentication Helpers (Google Sign-In via GIS Credential / Popup)
+// 6. Firebase Authentication Helpers (Google Sign-In via Popup)
 // ============================================================================
 export const signInWithGoogleAccessToken = async (accessToken: string): Promise<User> => {
   const credential = GoogleAuthProvider.credential(null, accessToken);
   const result = await signInWithCredential(auth, credential);
-  await upsertUserProfile(result.user);
+  await upsertUserProfile(result.user).catch(() => {});
   return result.user;
 };
 
-export const signInWithGoogle = async (): Promise<User> => {
-  const credential = await signInWithPopup(auth, googleProvider);
-  await upsertUserProfile(credential.user);
-  return credential.user;
+export const signInWithGoogle = async (): Promise<{ user: User; accessToken: string | null }> => {
+  const result = await signInWithPopup(auth, googleProvider);
+  const oauthCred = GoogleAuthProvider.credentialFromResult(result);
+  await upsertUserProfile(result.user).catch(() => {});
+  return {
+    user: result.user,
+    accessToken: oauthCred?.accessToken || null
+  };
 };
 
 export const signOutFromFirebase = async (): Promise<void> => {

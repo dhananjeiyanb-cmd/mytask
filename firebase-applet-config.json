@@ -1,12 +1,11 @@
 {
-  "projectId": "glossy-cycle-zt8c4",
-  "appId": "1:111485637605:web:42216e7e93614553d5150c",
-  "apiKey": "AIzaSyCjAq6_WoFjyMersM7wnATFZxtMHlszHuU",
-  "authDomain": "glossy-cycle-zt8c4.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-edutrackmanageme-e02579f0-d47b-430b-94e4-f4a9df1751d2",
-  "storageBucket": "glossy-cycle-zt8c4.firebasestorage.app",
-  "messagingSenderId": "111485637605",
+  "projectId": "gen-lang-client-0030895066",
+  "appId": "1:563274210418:web:0472a1ed1d8f2ba7e976eb",
+  "apiKey": "AIzaSyB9ZoSmRTEf51Q3BMnKY0fFmtkOI7kbZf8",
+  "authDomain": "gen-lang-client-0030895066.firebaseapp.com",
+  "storageBucket": "gen-lang-client-0030895066.firebasestorage.app",
+  "messagingSenderId": "563274210418",
   "measurementId": "",
-  "oAuthClientId": "111485637605-qd92oushrnmc5le4mbs1f39h1vff3i9u.apps.googleusercontent.com",
+  "oAuthClientId": "563274210418-ss3lgm7ab5drfub22il132je33r7utbh.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }
