@@ -4,6 +4,7 @@ import {
   setCachedGoogleToken, 
   universalGoogleSignOut, 
   subscribeToGoogleAuth,
+  loadGoogleGsiScript,
   WORKSPACE_SCOPES 
 } from './googleAuthHelper';
 
@@ -40,11 +41,12 @@ export interface CalendarEvent {
   htmlLink?: string;
 }
 
-// Initialize auth state listener
+// Initialize auth state listener & preload Google Identity Services script
 export const initCalendarAuth = (
   onAuthSuccess?: (user: { email: string | null; displayName?: string | null }, token: string) => void,
   onAuthFailure?: () => void
 ) => {
+  void loadGoogleGsiScript();
   return subscribeToGoogleAuth((user, token) => {
     if (token && user) {
       if (onAuthSuccess) {

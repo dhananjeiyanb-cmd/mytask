@@ -165,12 +165,8 @@ export const AssignCalendarModal: React.FC<AssignCalendarModalProps> = ({
   };
 
   const handleConfirmAssign = async () => {
-    if (!token) {
-      setErrorMsg('Please sign in with Google first to send the Calendar invite.');
-      return;
-    }
-    if (!selectedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(selectedEmail)) {
-      setErrorMsg('Please select a valid person email ID from the dropdown.');
+    if (!selectedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(selectedEmail.trim())) {
+      setErrorMsg('Please select or add a valid person email ID from the dropdown.');
       return;
     }
     if (!taskTitle.trim()) {
@@ -180,22 +176,75 @@ export const AssignCalendarModal: React.FC<AssignCalendarModalProps> = ({
 
     setIsSubmitting(true);
     setErrorMsg(null);
+
     try {
-      const createdEvent = await assignTaskToPersonGoogleCalendar(token, {
-        assigneeEmail: selectedEmail,
-        assigneeName: selectedContact?.name || point.owner,
-        title: taskTitle.trim(),
-        description: notes.trim(),
-        dueDate,
-        startTime,
-        durationMinutes,
-        sendUpdates: 'all'
-      });
+      let activeToken = token || getCachedAccessToken();
+
+      // If not yet connected to Google Calendar, automatically open Google authorization first
+      if (!activeToken) {
+        setIsConnecting(true);
+        try {
+          const authRes = await googleSignInForCalendar();
+          if (authRes?.accessToken) {
+            activeToken = authRes.accessToken;
+            setToken(authRes.accessToken);
+            setSignedInEmail(authRes.user.email);
+          }
+        } finally {
+          setIsConnecting(false);
+        }
+      }
+
+      if (!activeToken) {
+        setErrorMsg('Google Calendar authorization is required to send the invite. Please try again and allow popups.');
+        return;
+      }
+
+      const sendInviteWithToken = async (tok: string) =>
+        assignTaskToPersonGoogleCalendar(tok, {
+          assigneeEmail: selectedEmail.trim(),
+          assigneeName: selectedContact?.name || point.owner,
+          title: taskTitle.trim(),
+          description: notes.trim(),
+          dueDate,
+          startTime,
+          durationMinutes,
+          sendUpdates: 'all'
+        });
+
+      let createdEvent;
+      try {
+        createdEvent = await sendInviteWithToken(activeToken);
+      } catch (apiErr: any) {
+        const apiMsg = String(apiErr?.message || '');
+        // If cached token expired (401/403), transparently re-authenticate once and retry
+        if (apiMsg.includes('401') || apiMsg.includes('403') || apiMsg.toLowerCase().includes('unauthenticated')) {
+          setToken(null);
+          setIsConnecting(true);
+          let refreshedToken: string | null = null;
+          try {
+            const reAuth = await googleSignInForCalendar();
+            if (reAuth?.accessToken) {
+              refreshedToken = reAuth.accessToken;
+              setToken(reAuth.accessToken);
+              setSignedInEmail(reAuth.user.email);
+            }
+          } finally {
+            setIsConnecting(false);
+          }
+          if (!refreshedToken) {
+            throw new Error('Your Google Calendar session expired. Please sign in with Google again.');
+          }
+          createdEvent = await sendInviteWithToken(refreshedToken);
+        } else {
+          throw apiErr;
+        }
+      }
 
       await onAssignedSuccess(meeting, point, {
         eventId: createdEvent.id,
         htmlLink: createdEvent.htmlLink,
-        email: selectedEmail,
+        email: selectedEmail.trim(),
         assigneeName: selectedContact?.name || point.owner,
         dueDate,
         alsoCreateTask
@@ -203,12 +252,7 @@ export const AssignCalendarModal: React.FC<AssignCalendarModalProps> = ({
       onClose();
     } catch (err: any) {
       const msg = err?.message || 'Failed to assign task on Google Calendar.';
-      if (msg.includes('401') || msg.includes('403')) {
-        setToken(null);
-        setErrorMsg('Your Google Calendar session expired. Please click "Sign in with Google" to reconnect.');
-      } else {
-        setErrorMsg(msg);
-      }
+      setErrorMsg(msg);
     } finally {
       setIsSubmitting(false);
     }
@@ -462,11 +506,26 @@ export const AssignCalendarModal: React.FC<AssignCalendarModalProps> = ({
 
           {/* Mandatory Explicit Confirmation Summary */}
           {selectedEmail && (
-            <div className="p-3 rounded-xl bg-[#EEEBFF]/60 dark:bg-indigo-950/40 border border-[#6C47FF]/20 text-[11.5px] text-slate-700 dark:text-slate-200 leading-relaxed">
-              <strong className="text-[#6C47FF] dark:text-indigo-300">Confirmation:</strong> Clicking{' '}
-              <strong>Confirm &amp; Send to Calendar</strong> will create a Google Calendar event on{' '}
-              <strong>{dueDate}</strong> at <strong>{startTime}</strong> and send a direct calendar invite to{' '}
-              <strong className="font-mono">{selectedEmail}</strong>.
+            <div className="p-3 rounded-xl bg-[#EEEBFF]/60 dark:bg-indigo-950/40 border border-[#6C47FF]/20 text-[11.5px] text-slate-700 dark:text-slate-200 leading-relaxed space-y-1">
+              <div>
+                <strong className="text-[#6C47FF] dark:text-indigo-300">Confirmation:</strong> Clicking{' '}
+                <strong>{token ? 'Confirm & Send to Calendar' : 'Connect Google & Send Invite'}</strong> will create a Google Calendar event on{' '}
+                <strong>{dueDate}</strong> at <strong>{startTime}</strong> and send a direct calendar invite to{' '}
+                <strong className="font-mono">{selectedEmail}</strong>.
+              </div>
+              {!token && (
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  A Google sign-in popup will open first to authorize Google Calendar access, then send the invite automatically.
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Error banner mirrored at bottom too so it is always visible near the Confirm button */}
+          {errorMsg && (
+            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
             </div>
           )}
         </div>
@@ -483,15 +542,23 @@ export const AssignCalendarModal: React.FC<AssignCalendarModalProps> = ({
           <button
             type="button"
             onClick={handleConfirmAssign}
-            disabled={isSubmitting || !token || !selectedEmail}
+            disabled={isSubmitting || isConnecting || !selectedEmail.trim() || !taskTitle.trim()}
             className={`px-4 py-2 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors ${
-              isSubmitting || !token || !selectedEmail
+              isSubmitting || isConnecting || !selectedEmail.trim() || !taskTitle.trim()
                 ? 'bg-slate-200 dark:bg-slate-700 text-slate-400 cursor-not-allowed'
-                : 'bg-[#6C47FF] hover:bg-[#5B38EE] text-white cursor-pointer'
+                : 'bg-[#6C47FF] hover:bg-[#5B38EE] text-white cursor-pointer shadow-sm shadow-[#6C47FF]/25'
             }`}
           >
             <Send className="w-3.5 h-3.5" />
-            <span>{isSubmitting ? 'Sending Invite...' : 'Confirm & Send to Calendar'}</span>
+            <span>
+              {isConnecting
+                ? 'Connecting Google...'
+                : isSubmitting
+                ? 'Sending Invite...'
+                : token
+                ? 'Confirm & Send to Calendar'
+                : 'Connect Google & Send Invite'}
+            </span>
           </button>
         </div>
       </div>
