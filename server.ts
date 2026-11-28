@@ -9,6 +9,13 @@ import {
   batchSaveTasksToMysql,
   deleteTaskFromMysql,
   clearAllTasksFromMysql,
+  getAllMeetingsFromMysql,
+  saveMeetingToMysql,
+  batchSaveMeetingsToMysql,
+  deleteMeetingFromMysql,
+  isValidSettingKey,
+  getAppSettingFromMysql,
+  saveAppSettingToMysql,
   SQL_SCHEMA_DDL,
   getMysqlConfig
 } from './server/mysql.js';
@@ -17,16 +24,16 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  // Middleware for parsing JSON bodies
+  // Middleware for parsing JSON bodies (10mb supports compressed MoM header letterhead images)
   app.use(express.json({ limit: '10mb' }));
 
-  // API Routes
-  app.get('/api/health', (req, res) => {
+  // Health Check
+  app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
   });
 
   // AWS MySQL Status & Configuration Check
-  app.get('/api/mysql/status', async (req, res) => {
+  app.get('/api/mysql/status', async (_req, res) => {
     try {
       const status = await testMysqlConnection();
       res.json(status);
@@ -39,7 +46,7 @@ async function startServer() {
   });
 
   // Get raw SQL schema definition for phpMyAdmin copy-paste
-  app.get('/api/mysql/schema', (req, res) => {
+  app.get('/api/mysql/schema', (_req, res) => {
     const config = getMysqlConfig();
     res.json({
       sql: SQL_SCHEMA_DDL,
@@ -48,8 +55,8 @@ async function startServer() {
     });
   });
 
-  // Create table in AWS MySQL automatically
-  app.post('/api/mysql/init-tables', async (req, res) => {
+  // Create tables in AWS MySQL automatically
+  app.post('/api/mysql/init-tables', async (_req, res) => {
     try {
       const result = await initMysqlSchema();
       res.json(result);
@@ -61,8 +68,10 @@ async function startServer() {
     }
   });
 
-  // Fetch all tasks from AWS MySQL
-  app.get('/api/mysql/tasks', async (req, res) => {
+  // =========================================================================
+  // Tasks Routes
+  // =========================================================================
+  app.get('/api/mysql/tasks', async (_req, res) => {
     try {
       const tasks = await getAllTasksFromMysql();
       res.json({ success: true, tasks, count: tasks.length });
@@ -74,11 +83,10 @@ async function startServer() {
     }
   });
 
-  // Save / Update a single task in AWS MySQL
   app.post('/api/mysql/tasks', async (req, res) => {
     try {
       const task = req.body;
-      if (!task || !task.id) {
+      if (!task || typeof task !== 'object' || typeof task.id !== 'string' || !task.id.trim()) {
         return res.status(400).json({ success: false, message: 'Invalid task object' });
       }
       await saveTaskToMysql(task);
@@ -91,7 +99,6 @@ async function startServer() {
     }
   });
 
-  // Batch sync / save multiple tasks to AWS MySQL
   app.post('/api/mysql/tasks/batch', async (req, res) => {
     try {
       const { tasks } = req.body;
@@ -108,10 +115,12 @@ async function startServer() {
     }
   });
 
-  // Delete a task from AWS MySQL
   app.delete('/api/mysql/tasks/:id', async (req, res) => {
     try {
       const { id } = req.params;
+      if (!id || id.length > 64) {
+        return res.status(400).json({ success: false, message: 'Invalid task ID' });
+      }
       await deleteTaskFromMysql(id);
       res.json({ success: true, message: `Task ${id} deleted from MySQL` });
     } catch (err: any) {
@@ -122,8 +131,7 @@ async function startServer() {
     }
   });
 
-  // Clear all tasks from AWS MySQL
-  app.delete('/api/mysql/tasks', async (req, res) => {
+  app.delete('/api/mysql/tasks', async (_req, res) => {
     try {
       await clearAllTasksFromMysql();
       res.json({ success: true, message: 'All tasks cleared from MySQL' });
@@ -131,6 +139,165 @@ async function startServer() {
       res.status(500).json({
         success: false,
         message: err.message || 'Failed to clear tasks from MySQL'
+      });
+    }
+  });
+
+  // =========================================================================
+  // Meeting Notes (MoM) Routes
+  // =========================================================================
+  app.get('/api/mysql/meetings', async (_req, res) => {
+    try {
+      const meetings = await getAllMeetingsFromMysql();
+      res.json({ success: true, meetings, count: meetings.length });
+    } catch (err: any) {
+      res.status(500).json({
+        success: false,
+        message: err.message || 'Failed to fetch meetings from MySQL'
+      });
+    }
+  });
+
+  app.post('/api/mysql/meetings', async (req, res) => {
+    try {
+      const meeting = req.body;
+      if (!meeting || typeof meeting !== 'object' || typeof meeting.id !== 'string' || !meeting.id.trim()) {
+        return res.status(400).json({ success: false, message: 'Invalid meeting object' });
+      }
+      await saveMeetingToMysql(meeting);
+      res.json({ success: true, message: `Meeting ${meeting.id} saved to MySQL` });
+    } catch (err: any) {
+      res.status(500).json({
+        success: false,
+        message: err.message || 'Failed to save meeting to MySQL'
+      });
+    }
+  });
+
+  app.post('/api/mysql/meetings/batch', async (req, res) => {
+    try {
+      const { meetings } = req.body;
+      if (!Array.isArray(meetings)) {
+        return res.status(400).json({ success: false, message: 'meetings must be an array' });
+      }
+      const count = await batchSaveMeetingsToMysql(meetings);
+      res.json({ success: true, count, message: `Saved ${count} meetings to AWS MySQL` });
+    } catch (err: any) {
+      res.status(500).json({
+        success: false,
+        message: err.message || 'Failed to batch save meetings to MySQL'
+      });
+    }
+  });
+
+  app.delete('/api/mysql/meetings/:id', async (req, res) => {
+    try {
+      const { id } = req.params;
+      if (!id || id.length > 64) {
+        return res.status(400).json({ success: false, message: 'Invalid meeting ID' });
+      }
+      await deleteMeetingFromMysql(id);
+      res.json({ success: true, message: `Meeting ${id} deleted from MySQL` });
+    } catch (err: any) {
+      res.status(500).json({
+        success: false,
+        message: err.message || 'Failed to delete meeting from MySQL'
+      });
+    }
+  });
+
+  // =========================================================================
+  // Settings Routes (MoM Template / Header Files & App Preferences)
+  // =========================================================================
+  app.get('/api/mysql/settings/:key', async (req, res) => {
+    try {
+      const { key } = req.params;
+      if (!isValidSettingKey(key)) {
+        return res.status(400).json({ success: false, message: 'Invalid setting key' });
+      }
+      const value = await getAppSettingFromMysql(key);
+      res.json({ success: true, value });
+    } catch (err: any) {
+      res.status(500).json({
+        success: false,
+        message: err.message || 'Failed to fetch setting from MySQL'
+      });
+    }
+  });
+
+  app.put('/api/mysql/settings/:key', async (req, res) => {
+    try {
+      const { key } = req.params;
+      if (!isValidSettingKey(key)) {
+        return res.status(400).json({ success: false, message: 'Invalid setting key' });
+      }
+      if (!req.body || typeof req.body !== 'object') {
+        return res.status(400).json({ success: false, message: 'Invalid setting payload' });
+      }
+      await saveAppSettingToMysql(key, req.body);
+      res.json({ success: true, message: `Setting ${key} saved to MySQL` });
+    } catch (err: any) {
+      res.status(500).json({
+        success: false,
+        message: err.message || 'Failed to save setting to MySQL'
+      });
+    }
+  });
+
+  // Full Workspace Sync Route (Tasks + Meetings + MoM Template + Preferences)
+  app.post('/api/mysql/sync-all', async (req, res) => {
+    try {
+      const { tasks, meetings, momTemplate, appPrefs } = req.body || {};
+      let taskCount = 0;
+      let meetingCount = 0;
+
+      if (Array.isArray(tasks) && tasks.length > 0) {
+        taskCount = await batchSaveTasksToMysql(tasks);
+      }
+      if (Array.isArray(meetings) && meetings.length > 0) {
+        meetingCount = await batchSaveMeetingsToMysql(meetings);
+      }
+      if (momTemplate && typeof momTemplate === 'object') {
+        await saveAppSettingToMysql('mom_template', momTemplate);
+      }
+      if (appPrefs && typeof appPrefs === 'object') {
+        await saveAppSettingToMysql('app_prefs', appPrefs);
+      }
+
+      res.json({
+        success: true,
+        taskCount,
+        meetingCount,
+        message: `Synced ${taskCount} task(s), ${meetingCount} meeting(s), and settings to AWS MySQL.`
+      });
+    } catch (err: any) {
+      res.status(500).json({
+        success: false,
+        message: err.message || 'Failed to sync all data to MySQL'
+      });
+    }
+  });
+
+  // Fetch Full Workspace Snapshot from MySQL
+  app.get('/api/mysql/all', async (_req, res) => {
+    try {
+      const [tasks, meetings, momTemplate, appPrefs] = await Promise.all([
+        getAllTasksFromMysql(),
+        getAllMeetingsFromMysql(),
+        getAppSettingFromMysql('mom_template'),
+        getAppSettingFromMysql('app_prefs')
+      ]);
+      res.json({
+        success: true,
+        tasks,
+        meetings,
+        momTemplate,
+        appPrefs
+      });
+    } catch (err: any) {
+      res.status(500).json({
+        success: false,
+        message: err.message || 'Failed to load workspace data from MySQL'
       });
     }
   });
@@ -145,7 +312,7 @@ async function startServer() {
   } else {
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
-    app.get('*', (req, res) => {
+    app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

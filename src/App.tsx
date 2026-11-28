@@ -27,16 +27,25 @@ import {
   clearAllTasksFromDb,
   subscribeToMeetings,
   saveMeetingToDb,
+  batchSaveMeetingsToDb,
   deleteMeetingFromDb,
   subscribeToMomTemplate,
-  saveMomTemplateToDb
+  saveMomTemplateToDb,
+  subscribeToAppPrefs,
+  saveAppPrefsToDb,
+  AppPrefsRecord
 } from './lib/firebase';
 import {
   checkMysqlStatus,
   saveTaskToMysqlApi,
   batchSaveTasksToMysqlApi,
   deleteTaskFromMysqlApi,
-  clearAllTasksFromMysqlApi
+  clearAllTasksFromMysqlApi,
+  saveMeetingToMysqlApi,
+  deleteMeetingFromMysqlApi,
+  saveSettingToMysqlApi,
+  syncAllToMysqlApi,
+  MysqlFullWorkspaceData
 } from './lib/mysqlApi';
 
 import { Sidebar } from './components/Sidebar';
@@ -65,6 +74,14 @@ const LEGACY_STORAGE_KEY = 'exec_portal_tasks_v1';
 const ACTIVE_TIMER_KEY = 'exec_portal_active_timer_v1';
 const MEETINGS_STORAGE_KEY = 'exec_portal_meetings_v1';
 const MOM_TEMPLATE_STORAGE_KEY = 'exec_portal_mom_template_v1';
+const PENDING_SYNC_KEY = 'exec_portal_pending_sync_v1';
+
+interface PendingSyncQueue {
+  tasks: Record<string, Task>;
+  meetings: Record<string, MeetingNote>;
+  momTemplate?: MomTemplateConfig;
+  appPrefs?: AppPrefsRecord;
+}
 
 export default function App() {
   // 1. Live Task State connected to Firestore (+ AWS MySQL when connected) — starts completely clean with zero dummy data
@@ -119,33 +136,113 @@ export default function App() {
     return DEFAULT_MOM_TEMPLATE;
   });
 
-  // Detect AWS MySQL connection status so every fresh task automatically syncs to MySQL when configured
-  const refreshMysqlStatus = async () => {
+  const meetingsRef = useRef<MeetingNote[]>(meetings);
+  const momTemplateRef = useRef<MomTemplateConfig>(momTemplate);
+  const isFlushingPendingRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    meetingsRef.current = meetings;
+  }, [meetings]);
+
+  useEffect(() => {
+    momTemplateRef.current = momTemplate;
+  }, [momTemplate]);
+
+  // Offline / transient-failure retry queue so NO edit is ever lost
+  const readPendingQueue = (): PendingSyncQueue => {
+    try {
+      const raw = localStorage.getItem(PENDING_SYNC_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          return {
+            tasks: parsed.tasks || {},
+            meetings: parsed.meetings || {},
+            momTemplate: parsed.momTemplate,
+            appPrefs: parsed.appPrefs
+          };
+        }
+      }
+    } catch {}
+    return { tasks: {}, meetings: {} };
+  };
+
+  const writePendingQueue = (queue: PendingSyncQueue) => {
+    try {
+      const hasAny =
+        Object.keys(queue.tasks).length > 0 ||
+        Object.keys(queue.meetings).length > 0 ||
+        Boolean(queue.momTemplate) ||
+        Boolean(queue.appPrefs);
+      if (hasAny) {
+        localStorage.setItem(PENDING_SYNC_KEY, JSON.stringify(queue));
+      } else {
+        localStorage.removeItem(PENDING_SYNC_KEY);
+      }
+    } catch {}
+  };
+
+  const enqueuePendingSync = (patch: {
+    task?: Task;
+    meeting?: MeetingNote;
+    momTemplate?: MomTemplateConfig;
+    appPrefs?: AppPrefsRecord;
+  }) => {
+    const q = readPendingQueue();
+    if (patch.task) q.tasks[patch.task.id] = patch.task;
+    if (patch.meeting) q.meetings[patch.meeting.id] = patch.meeting;
+    if (patch.momTemplate) q.momTemplate = patch.momTemplate;
+    if (patch.appPrefs) q.appPrefs = { ...(q.appPrefs || {}), ...patch.appPrefs };
+    writePendingQueue(q);
+  };
+
+  // Detect AWS MySQL connection status & automatically mirror workspace data to MySQL when connected
+  const refreshMysqlStatus = async (autoMirror = false) => {
     try {
       const status = await checkMysqlStatus();
-      isMysqlConnectedRef.current = Boolean(status?.connected);
+      const connected = Boolean(status?.connected);
+      isMysqlConnectedRef.current = connected;
+      if (connected && autoMirror) {
+        // Automatically ensure all current workspace data is mirrored to AWS MySQL
+        await syncAllToMysqlApi({
+          tasks: tasksRef.current,
+          meetings: meetingsRef.current,
+          momTemplate: momTemplateRef.current
+        }).catch(err => console.warn('Background AWS MySQL initial mirror failed:', err));
+      }
     } catch {
       isMysqlConnectedRef.current = false;
     }
   };
 
   useEffect(() => {
-    refreshMysqlStatus();
+    refreshMysqlStatus(true);
   }, []);
 
   // Dual-database auto-persistence helpers (Firestore + AWS MySQL when connected)
   const persistTaskAuto = async (task: Task): Promise<void> => {
-    await saveTaskToDb(task);
+    try {
+      await saveTaskToDb(task);
+    } catch (err) {
+      enqueuePendingSync({ task });
+      throw err;
+    }
     if (isMysqlConnectedRef.current) {
       try {
         await saveTaskToMysqlApi(task);
       } catch (err) {
-        console.warn('Background AWS MySQL auto-sync failed:', err);
+        console.warn('Background AWS MySQL task auto-sync failed:', err);
       }
     }
   };
 
   const deleteTaskAuto = async (taskId: string): Promise<void> => {
+    // Also remove from pending queue if queued
+    const q = readPendingQueue();
+    if (q.tasks[taskId]) {
+      delete q.tasks[taskId];
+      writePendingQueue(q);
+    }
     await deleteTaskFromDb(taskId);
     if (isMysqlConnectedRef.current) {
       try {
@@ -169,6 +266,9 @@ export default function App() {
   };
 
   const clearAllTasksAuto = async (taskList: Task[]): Promise<void> => {
+    const q = readPendingQueue();
+    q.tasks = {};
+    writePendingQueue(q);
     await clearAllTasksFromDb(taskList);
     if (isMysqlConnectedRef.current) {
       try {
@@ -178,6 +278,132 @@ export default function App() {
       }
     }
   };
+
+  const persistMeetingAuto = async (meeting: MeetingNote): Promise<void> => {
+    try {
+      await saveMeetingToDb(meeting);
+    } catch (err) {
+      enqueuePendingSync({ meeting });
+      throw err;
+    }
+    if (isMysqlConnectedRef.current) {
+      try {
+        await saveMeetingToMysqlApi(meeting);
+      } catch (err) {
+        console.warn('Background AWS MySQL meeting auto-sync failed:', err);
+      }
+    }
+  };
+
+  const deleteMeetingAuto = async (meetingId: string): Promise<void> => {
+    const q = readPendingQueue();
+    if (q.meetings[meetingId]) {
+      delete q.meetings[meetingId];
+      writePendingQueue(q);
+    }
+    await deleteMeetingFromDb(meetingId);
+    if (isMysqlConnectedRef.current) {
+      try {
+        await deleteMeetingFromMysqlApi(meetingId);
+      } catch (err) {
+        console.warn('Background AWS MySQL meeting delete sync failed:', err);
+      }
+    }
+  };
+
+  const persistMomTemplateAuto = async (config: MomTemplateConfig): Promise<void> => {
+    try {
+      await saveMomTemplateToDb(config);
+    } catch (err) {
+      enqueuePendingSync({ momTemplate: config });
+      throw err;
+    }
+    if (isMysqlConnectedRef.current) {
+      try {
+        await saveSettingToMysqlApi('mom_template', config);
+      } catch (err) {
+        console.warn('Background AWS MySQL MoM template auto-sync failed:', err);
+      }
+    }
+  };
+
+  const persistAppPrefsAuto = async (prefs: AppPrefsRecord): Promise<void> => {
+    try {
+      await saveAppPrefsToDb(prefs);
+    } catch (err) {
+      enqueuePendingSync({ appPrefs: prefs });
+      console.warn('Background Firestore prefs auto-save queued for retry:', err);
+    }
+    if (isMysqlConnectedRef.current) {
+      try {
+        await saveSettingToMysqlApi('app_prefs', prefs as Record<string, any>);
+      } catch (err) {
+        console.warn('Background AWS MySQL prefs auto-sync failed:', err);
+      }
+    }
+  };
+
+  const flushPendingSyncQueue = async () => {
+    if (isFlushingPendingRef.current) return;
+    const q = readPendingQueue();
+    const pendingTasks = Object.values(q.tasks);
+    const pendingMeetings = Object.values(q.meetings);
+    if (
+      pendingTasks.length === 0 &&
+      pendingMeetings.length === 0 &&
+      !q.momTemplate &&
+      !q.appPrefs
+    ) {
+      return;
+    }
+
+    isFlushingPendingRef.current = true;
+    try {
+      if (pendingTasks.length > 0) {
+        await batchPersistTasksAuto(pendingTasks);
+        q.tasks = {};
+      }
+      if (pendingMeetings.length > 0) {
+        await batchSaveMeetingsToDb(pendingMeetings);
+        if (isMysqlConnectedRef.current) {
+          for (const m of pendingMeetings) {
+            await saveMeetingToMysqlApi(m).catch(() => {});
+          }
+        }
+        q.meetings = {};
+      }
+      if (q.momTemplate) {
+        await persistMomTemplateAuto(q.momTemplate);
+        delete q.momTemplate;
+      }
+      if (q.appPrefs) {
+        await saveAppPrefsToDb(q.appPrefs);
+        if (isMysqlConnectedRef.current) {
+          await saveSettingToMysqlApi('app_prefs', q.appPrefs as Record<string, any>).catch(() => {});
+        }
+        delete q.appPrefs;
+      }
+      writePendingQueue(q);
+    } catch (err) {
+      console.warn('Deferred retry queue still waiting for database connection:', err);
+    } finally {
+      isFlushingPendingRef.current = false;
+    }
+  };
+
+  useEffect(() => {
+    flushPendingSyncQueue();
+    const handleOnline = () => {
+      refreshMysqlStatus(false);
+      flushPendingSyncQueue();
+    };
+    window.addEventListener('online', handleOnline);
+    const intervalId = window.setInterval(flushPendingSyncQueue, 30000);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.clearInterval(intervalId);
+    };
+  }, []);
 
   // Sync localStorage cache whenever tasks state updates (including empty state)
   useEffect(() => {
@@ -263,9 +489,23 @@ export default function App() {
       (err) => console.error('Firestore MoM template subscription error:', err)
     );
 
+    const unsubPrefs = subscribeToAppPrefs(
+      (fetchedPrefs) => {
+        if (!fetchedPrefs) return;
+        if (typeof fetchedPrefs.isDarkMode === 'boolean') {
+          setIsDarkMode(fetchedPrefs.isDarkMode);
+        }
+        if (fetchedPrefs.activeTimer !== undefined) {
+          setActiveTimer(fetchedPrefs.activeTimer);
+        }
+      },
+      (err) => console.error('Firestore app prefs subscription error:', err)
+    );
+
     return () => {
       unsubMeetings();
       unsubTemplate();
+      unsubPrefs();
     };
   }, []);
 
@@ -687,27 +927,32 @@ export default function App() {
   };
 
   const handleAddAllToDatabase = async () => {
-    if (tasks.length === 0) {
-      setToastNotification({
-        type: 'info',
-        message: 'No tasks to sync yet. Create a fresh task and it will automatically be saved to the database.'
-      });
-      setTimeout(() => setToastNotification(null), 4000);
-      return;
-    }
     try {
       setIsLoadingDb(true);
-      const count = await batchPersistTasksAuto(tasks);
+      const taskCount = tasks.length > 0 ? await batchSaveTasksToDb(tasks) : 0;
+      const meetingCount = meetings.length > 0 ? await batchSaveMeetingsToDb(meetings) : 0;
+      await saveMomTemplateToDb(momTemplate);
+      await saveAppPrefsToDb({ isDarkMode, activeTimer });
+
+      if (isMysqlConnectedRef.current) {
+        await syncAllToMysqlApi({
+          tasks,
+          meetings,
+          momTemplate,
+          appPrefs: { isDarkMode, activeTimer }
+        }).catch(err => console.warn('AWS MySQL full sync failed:', err));
+      }
+
       setToastNotification({
         type: 'success',
-        message: `Successfully synchronized all ${count} tasks to database!`
+        message: `Synchronized all data (${taskCount} task(s), ${meetingCount} meeting(s), MoM templates & preferences) to database!`
       });
       setTimeout(() => setToastNotification(null), 5000);
     } catch (err: any) {
-      console.error('Error syncing tasks to database:', err);
+      console.error('Error syncing workspace data to database:', err);
       setToastNotification({
         type: 'error',
-        message: `Error syncing tasks to database: ${err?.message || 'Check database permissions'}`
+        message: `Error syncing to database: ${err?.message || 'Check database connection'}`
       });
       setTimeout(() => setToastNotification(null), 5000);
     } finally {
@@ -748,6 +993,47 @@ export default function App() {
     setTimeout(() => setToastNotification(null), 4000);
   };
 
+  const handleImportFullBackup = async (backup: {
+    tasks?: Task[];
+    meetings?: MeetingNote[];
+    momTemplate?: MomTemplateConfig;
+  }) => {
+    const importedTasks = Array.isArray(backup.tasks)
+      ? backup.tasks.filter(t => !isLegacyDummyTask(t))
+      : [];
+    const importedMeetings = Array.isArray(backup.meetings) ? backup.meetings : [];
+
+    if (importedTasks.length > 0) {
+      setTasks(prev => {
+        const existingIds = new Set(importedTasks.map(t => t.id));
+        return [...importedTasks, ...prev.filter(t => !existingIds.has(t.id))];
+      });
+      await batchPersistTasksAuto(importedTasks);
+    }
+
+    if (importedMeetings.length > 0) {
+      setMeetings(prev => {
+        const existingIds = new Set(importedMeetings.map(m => m.id));
+        return [...importedMeetings, ...prev.filter(m => !existingIds.has(m.id))];
+      });
+      await batchSaveMeetingsToDb(importedMeetings);
+      if (isMysqlConnectedRef.current) {
+        for (const m of importedMeetings) {
+          await saveMeetingToMysqlApi(m).catch(() => {});
+        }
+      }
+    }
+
+    if (backup.momTemplate) {
+      await handleSaveMomTemplate(backup.momTemplate, { silent: true });
+    }
+
+    showToast(
+      `Restored ${importedTasks.length} task(s), ${importedMeetings.length} meeting(s), and templates directly to database!`,
+      'success'
+    );
+  };
+
   const handleQuickAdd = (categoryPreset?: string, dueDatePreset?: string) => {
     setEditingTask(null);
     setFormCategoryPreset(categoryPreset as MainCategory);
@@ -775,17 +1061,25 @@ export default function App() {
     setTimeout(() => setToastNotification(null), 4000);
   };
 
+  const handleToggleDarkMode = () => {
+    const nextDark = !isDarkMode;
+    setIsDarkMode(nextDark);
+    void persistAppPrefsAuto({ isDarkMode: nextDark, activeTimer });
+  };
+
   const handleStartTimer = async (taskId: string) => {
     const targetTask = tasks.find(t => t.id === taskId);
     if (!targetTask) return;
 
     const now = new Date();
     const startTimeHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    setActiveTimer({
+    const nextTimer: ActiveTimerState = {
       taskId,
       startedAtIso: now.toISOString(),
       startTimeHHMM
-    });
+    };
+    setActiveTimer(nextTimer);
+    void persistAppPrefsAuto({ isDarkMode, activeTimer: nextTimer });
 
     // Automatically move NEW/PENDING task to IN_PROGRESS when work begins
     if (targetTask.status === 'NEW' || targetTask.status === 'PENDING') {
@@ -808,6 +1102,7 @@ export default function App() {
     const timerTaskId = activeTimer.taskId;
     const startHHMM = activeTimer.startTimeHHMM;
     setActiveTimer(null);
+    void persistAppPrefsAuto({ isDarkMode, activeTimer: null });
 
     await handleAddWorkSession(
       { taskId: timerTaskId },
@@ -824,6 +1119,7 @@ export default function App() {
 
   const handleCancelTimer = () => {
     setActiveTimer(null);
+    void persistAppPrefsAuto({ isDarkMode, activeTimer: null });
     showToast('Active timer discarded.', 'info');
   };
 
@@ -990,7 +1286,7 @@ export default function App() {
   // =========================================================================
   // Meeting Notes (MoM), Template Settings & Point -> Task / Follow-up Handlers
   // =========================================================================
-  const handleSaveMeeting = async (meeting: MeetingNote) => {
+  const handleSaveMeeting = async (meeting: MeetingNote, options?: { silent?: boolean }) => {
     setMeetings(prev => {
       const exists = prev.some(m => m.id === meeting.id);
       const next = exists
@@ -1001,18 +1297,22 @@ export default function App() {
       );
     });
     try {
-      await saveMeetingToDb(meeting);
-      showToast(`Meeting "${meeting.title}" (${meeting.refNumber}) saved to database!`, 'success');
+      await persistMeetingAuto(meeting);
+      if (!options?.silent) {
+        showToast(`Meeting "${meeting.title}" (${meeting.refNumber}) saved automatically to database!`, 'success');
+      }
     } catch (err: any) {
-      console.error('Error saving meeting note to Firestore:', err);
-      showToast(`Failed to save meeting note: ${err?.message || 'Database error'}`, 'error');
+      console.error('Error saving meeting note to database:', err);
+      if (!options?.silent) {
+        showToast(`Saved locally — will retry database sync automatically.`, 'info');
+      }
     }
   };
 
   const handleDeleteMeeting = async (meetingId: string) => {
     setMeetings(prev => prev.filter(m => m.id !== meetingId));
     try {
-      await deleteMeetingFromDb(meetingId);
+      await deleteMeetingAuto(meetingId);
       showToast('Meeting note deleted from database.', 'info');
     } catch (err: any) {
       console.error('Error deleting meeting note:', err);
@@ -1020,7 +1320,10 @@ export default function App() {
     }
   };
 
-  const handleSaveMomTemplate = async (config: MomTemplateConfig) => {
+  const handleSaveMomTemplate = async (
+    config: MomTemplateConfig,
+    options?: { silent?: boolean }
+  ) => {
     const merged: MomTemplateConfig = {
       ...DEFAULT_MOM_TEMPLATE,
       ...config,
@@ -1031,11 +1334,15 @@ export default function App() {
       localStorage.setItem(MOM_TEMPLATE_STORAGE_KEY, JSON.stringify(merged));
     } catch {}
     try {
-      await saveMomTemplateToDb(merged);
-      showToast('MoM format template & header files saved to database!', 'success');
+      await persistMomTemplateAuto(merged);
+      if (!options?.silent) {
+        showToast('MoM format template & header files saved automatically to database!', 'success');
+      }
     } catch (err: any) {
-      console.error('Error saving MoM template to Firestore:', err);
-      showToast(`Saved locally, but cloud sync failed: ${err?.message || 'Check file size'}`, 'error');
+      console.error('Error saving MoM template to database:', err);
+      if (!options?.silent) {
+        showToast(`Saved locally — will retry database sync automatically.`, 'info');
+      }
     }
   };
 
@@ -1103,7 +1410,7 @@ export default function App() {
 
     try {
       await persistTaskAuto(newTask);
-      await saveMeetingToDb(updatedMeeting);
+      await persistMeetingAuto(updatedMeeting);
       showToast(`Added "${newTask.title}" to Tasks (${newTask.id}) and saved to database!`, 'success');
       return newTask.id;
     } catch (err: any) {
@@ -1180,7 +1487,7 @@ export default function App() {
 
     try {
       await persistTaskAuto(newFollowUp);
-      await saveMeetingToDb(updatedMeeting);
+      await persistMeetingAuto(updatedMeeting);
       showToast(`Added "${newFollowUp.title}" to Follow-ups (${newFollowUp.id}) and saved to database!`, 'success');
       return newFollowUp.id;
     } catch (err: any) {
@@ -1394,7 +1701,7 @@ export default function App() {
           onClearAllData={handleClearAllData}
           onAddAllToDb={handleAddAllToDatabase}
           isDarkMode={isDarkMode}
-          onToggleDarkMode={() => setIsDarkMode(!isDarkMode)}
+          onToggleDarkMode={handleToggleDarkMode}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           onSelectTask={handleSelectTask}
@@ -1496,9 +1803,11 @@ export default function App() {
         initialTab={settingsInitialTab}
         onClose={() => setIsSettingsOpen(false)}
         tasks={tasks}
+        meetings={meetings}
         momTemplate={momTemplate}
         onSaveMomTemplate={handleSaveMomTemplate}
         onImportData={handleImportTasks}
+        onImportFullBackup={handleImportFullBackup}
         onClearAllData={handleClearAllData}
         onAddAllToDb={handleAddAllToDatabase}
         onOpenMysqlModal={() => setIsMysqlModalOpen(true)}
@@ -1507,7 +1816,7 @@ export default function App() {
           setTimeout(() => setToastNotification(null), 4000);
         }}
         isDarkMode={isDarkMode}
-        onToggleDarkMode={() => setIsDarkMode(!isDarkMode)}
+        onToggleDarkMode={handleToggleDarkMode}
       />
 
       {/* AWS MySQL & phpMyAdmin Integration Modal */}
@@ -1515,17 +1824,44 @@ export default function App() {
         isOpen={isMysqlModalOpen}
         onClose={() => {
           setIsMysqlModalOpen(false);
-          refreshMysqlStatus();
+          refreshMysqlStatus(true);
         }}
         tasks={tasks}
+        meetings={meetings}
+        momTemplate={momTemplate}
         onTasksLoadedFromMysql={async (mysqlTasks) => {
           const freshMysqlTasks = mysqlTasks.filter(t => !isLegacyDummyTask(t));
           setTasks(freshMysqlTasks);
           try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(freshMysqlTasks));
-          } catch (e) {}
+          } catch {}
           if (freshMysqlTasks.length > 0) {
             await batchSaveTasksToDb(freshMysqlTasks).catch(() => {});
+          }
+        }}
+        onWorkspaceLoadedFromMysql={async (workspace: MysqlFullWorkspaceData) => {
+          const freshMysqlTasks = (workspace.tasks || []).filter(t => !isLegacyDummyTask(t));
+          if (freshMysqlTasks.length > 0) {
+            setTasks(freshMysqlTasks);
+            await batchSaveTasksToDb(freshMysqlTasks).catch(() => {});
+          }
+          if (workspace.meetings && workspace.meetings.length > 0) {
+            setMeetings(workspace.meetings);
+            await batchSaveMeetingsToDb(workspace.meetings).catch(() => {});
+          }
+          if (workspace.momTemplate) {
+            const merged = { ...DEFAULT_MOM_TEMPLATE, ...workspace.momTemplate };
+            setMomTemplate(merged);
+            await saveMomTemplateToDb(merged).catch(() => {});
+          }
+          if (workspace.appPrefs) {
+            if (typeof workspace.appPrefs.isDarkMode === 'boolean') {
+              setIsDarkMode(workspace.appPrefs.isDarkMode);
+            }
+            if (workspace.appPrefs.activeTimer !== undefined) {
+              setActiveTimer(workspace.appPrefs.activeTimer);
+            }
+            await saveAppPrefsToDb(workspace.appPrefs).catch(() => {});
           }
         }}
         onShowToast={(message, type) => {

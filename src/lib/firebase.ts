@@ -31,12 +31,25 @@ export const db = dbId && dbId !== '(default)'
 
 const TASKS_COLLECTION = 'tasks';
 const MOM_SETTINGS_DOC_ID = '__MOM_SETTINGS__';
+const APP_PREFS_DOC_ID = '__APP_PREFS__';
+
+export interface AppPrefsRecord {
+  isDarkMode?: boolean;
+  activeTimer?: {
+    taskId: string;
+    startedAtIso: string;
+    startTimeHHMM: string;
+  } | null;
+  updatedAt?: string;
+}
 
 const isNonTaskRecord = (docId: string, data: any): boolean => {
   return (
     docId === MOM_SETTINGS_DOC_ID ||
+    docId === APP_PREFS_DOC_ID ||
     data?._recordType === 'MEETING_NOTE' ||
-    data?._recordType === 'MOM_SETTINGS'
+    data?._recordType === 'MOM_SETTINGS' ||
+    data?._recordType === 'APP_PREFS'
   );
 };
 
@@ -131,7 +144,7 @@ export const clearAllTasksFromDb = async (tasks?: Task[]): Promise<void> => {
     const chunk = tasksToDelete.slice(i, i + BATCH_SIZE);
     const batch = writeBatch(db);
     for (const t of chunk) {
-      if (t.id && t.id !== MOM_SETTINGS_DOC_ID) {
+      if (t.id && t.id !== MOM_SETTINGS_DOC_ID && t.id !== APP_PREFS_DOC_ID) {
         const taskRef = doc(db, TASKS_COLLECTION, t.id);
         batch.delete(taskRef);
       }
@@ -179,6 +192,27 @@ export const saveMeetingToDb = async (meeting: MeetingNote): Promise<void> => {
   await setDoc(docRef, cleanPayload, { merge: true });
 };
 
+export const batchSaveMeetingsToDb = async (meetings: MeetingNote[]): Promise<number> => {
+  if (!meetings || meetings.length === 0) return 0;
+  const BATCH_SIZE = 400;
+  let count = 0;
+
+  for (let i = 0; i < meetings.length; i += BATCH_SIZE) {
+    const chunk = meetings.slice(i, i + BATCH_SIZE);
+    const batch = writeBatch(db);
+    for (const m of chunk) {
+      if (m && m.id) {
+        const docRef = doc(db, TASKS_COLLECTION, m.id);
+        const cleanPayload = JSON.parse(JSON.stringify({ ...m, _recordType: 'MEETING_NOTE' }));
+        batch.set(docRef, cleanPayload, { merge: true });
+        count++;
+      }
+    }
+    await batch.commit();
+  }
+  return count;
+};
+
 export const deleteMeetingFromDb = async (meetingId: string): Promise<void> => {
   if (!meetingId) return;
   const docRef = doc(db, TASKS_COLLECTION, meetingId);
@@ -215,4 +249,42 @@ export const saveMomTemplateToDb = async (config: MomTemplateConfig): Promise<vo
   const cleanPayload = JSON.parse(JSON.stringify({ ...config, _recordType: 'MOM_SETTINGS' }));
   await setDoc(docRef, cleanPayload, { merge: true });
 };
+
+// =========================================================================
+// Workspace Preferences (Active Timer & Theme) Firestore Persistence
+// =========================================================================
+export const subscribeToAppPrefs = (
+  onUpdate: (prefs: AppPrefsRecord | null) => void,
+  onError?: (err: Error) => void
+) => {
+  const docRef = doc(db, TASKS_COLLECTION, APP_PREFS_DOC_ID);
+  return onSnapshot(
+    docRef,
+    (docSnap) => {
+      if (docSnap.exists()) {
+        const { _recordType, ...rest } = docSnap.data();
+        onUpdate(rest as AppPrefsRecord);
+      } else {
+        onUpdate(null);
+      }
+    },
+    (err) => {
+      console.error('Error listening to workspace preferences from Firestore:', err);
+      if (onError) onError(err);
+    }
+  );
+};
+
+export const saveAppPrefsToDb = async (prefs: AppPrefsRecord): Promise<void> => {
+  const docRef = doc(db, TASKS_COLLECTION, APP_PREFS_DOC_ID);
+  const cleanPayload = JSON.parse(
+    JSON.stringify({
+      ...prefs,
+      updatedAt: new Date().toISOString(),
+      _recordType: 'APP_PREFS'
+    })
+  );
+  await setDoc(docRef, cleanPayload, { merge: true });
+};
+
 

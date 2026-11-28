@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Download,
@@ -11,7 +11,7 @@ import {
   Trash2,
   Check
 } from 'lucide-react';
-import { Task, MomTemplateConfig, MomLayoutPreset } from '../types';
+import { Task, MeetingNote, MomTemplateConfig, MomLayoutPreset } from '../types';
 import {
   DEFAULT_MOM_TEMPLATE,
   SAMPLE_MOM_FORMAT_HTML,
@@ -23,9 +23,15 @@ interface SettingsModalProps {
   initialTab?: 'GENERAL' | 'MOM_TEMPLATE';
   onClose: () => void;
   tasks: Task[];
+  meetings?: MeetingNote[];
   momTemplate: MomTemplateConfig;
-  onSaveMomTemplate: (config: MomTemplateConfig) => Promise<void> | void;
+  onSaveMomTemplate: (config: MomTemplateConfig, options?: { silent?: boolean }) => Promise<void> | void;
   onImportData: (tasks: Task[]) => void;
+  onImportFullBackup?: (backup: {
+    tasks?: Task[];
+    meetings?: MeetingNote[];
+    momTemplate?: MomTemplateConfig;
+  }) => void;
   onClearAllData?: () => void;
   onAddAllToDb?: () => void;
   onOpenMysqlModal?: () => void;
@@ -39,9 +45,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   initialTab = 'GENERAL',
   onClose,
   tasks,
+  meetings = [],
   momTemplate,
   onSaveMomTemplate,
   onImportData,
+  onImportFullBackup,
   onClearAllData,
   onAddAllToDb,
   onOpenMysqlModal,
@@ -53,21 +61,68 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [confirmClear, setConfirmClear] = useState(false);
   const [draftMom, setDraftMom] = useState<MomTemplateConfig>(momTemplate || DEFAULT_MOM_TEMPLATE);
   const [isSavingMom, setIsSavingMom] = useState(false);
+  const [autoSavedLabel, setAutoSavedLabel] = useState<boolean>(false);
+  const lastSavedMomRef = useRef<string>('');
 
   useEffect(() => {
     if (isOpen) {
       setActiveTab(initialTab);
-      setDraftMom(momTemplate || DEFAULT_MOM_TEMPLATE);
+      const initialConfig = momTemplate || DEFAULT_MOM_TEMPLATE;
+      setDraftMom(initialConfig);
+      lastSavedMomRef.current = JSON.stringify(initialConfig);
+      setAutoSavedLabel(false);
     }
-  }, [isOpen, initialTab, momTemplate]);
+  }, [isOpen, initialTab]);
+
+  // Automatic debounced save to database whenever MoM settings fields change
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'MOM_TEMPLATE') return;
+    const serialized = JSON.stringify(draftMom);
+    if (!lastSavedMomRef.current || serialized === lastSavedMomRef.current) return;
+
+    const timer = window.setTimeout(async () => {
+      try {
+        await onSaveMomTemplate(
+          { ...draftMom, updatedAt: new Date().toISOString() },
+          { silent: true }
+        );
+        lastSavedMomRef.current = serialized;
+        setAutoSavedLabel(true);
+      } catch {}
+    }, 650);
+
+    return () => window.clearTimeout(timer);
+  }, [isOpen, activeTab, draftMom]);
 
   if (!isOpen) return null;
 
+  const persistDraftImmediately = async (nextDraft: MomTemplateConfig, successMsg?: string) => {
+    const withTimestamp = { ...nextDraft, updatedAt: new Date().toISOString() };
+    setDraftMom(withTimestamp);
+    lastSavedMomRef.current = JSON.stringify(withTimestamp);
+    setIsSavingMom(true);
+    try {
+      await onSaveMomTemplate(withTimestamp, { silent: true });
+      setAutoSavedLabel(true);
+      if (successMsg) {
+        onShowToast?.(successMsg, 'success');
+      }
+    } finally {
+      setIsSavingMom(false);
+    }
+  };
+
   const handleExportJSON = () => {
-    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(tasks, null, 2));
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      tasks,
+      meetings,
+      momTemplate: draftMom
+    };
+    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(payload, null, 2));
     const downloadAnchor = document.createElement('a');
     downloadAnchor.setAttribute('href', dataStr);
-    downloadAnchor.setAttribute('download', `WorkManager_Backup_${new Date().toISOString().split('T')[0]}.json`);
+    downloadAnchor.setAttribute('download', `WorkManager_FullBackup_${new Date().toISOString().split('T')[0]}.json`);
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
@@ -80,83 +135,103 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
-        const importedTasks = JSON.parse(event.target?.result as string);
-        if (Array.isArray(importedTasks)) {
-          onImportData(importedTasks);
+        const parsed = JSON.parse(event.target?.result as string);
+        if (Array.isArray(parsed)) {
+          onImportData(parsed);
+          onClose();
+        } else if (parsed && typeof parsed === 'object' && (Array.isArray(parsed.tasks) || Array.isArray(parsed.meetings) || parsed.momTemplate)) {
+          if (onImportFullBackup) {
+            onImportFullBackup(parsed);
+          } else if (Array.isArray(parsed.tasks)) {
+            onImportData(parsed.tasks);
+          }
           onClose();
         } else {
-          onShowToast?.('Invalid backup format. Must be an array of tasks.', 'error');
+          onShowToast?.('Invalid backup format. Must be a WorkManager backup file.', 'error');
         }
-      } catch (err) {
+      } catch {
         onShowToast?.('Error parsing JSON backup file.', 'error');
       }
     };
     reader.readAsText(file);
+    e.target.value = '';
   };
 
-  // Upload Header Image File (PNG/JPG/WEBP/SVG)
+  // Upload Header Image File (PNG/JPG/WEBP/SVG) — saves immediately to database
   const handleUploadHeaderImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
       const dataUrl = await compressHeaderImage(file, 1400);
-      setDraftMom(prev => ({
-        ...prev,
+      const nextDraft: MomTemplateConfig = {
+        ...draftMom,
         headerImageDataUrl: dataUrl,
         headerImageName: file.name
-      }));
-      onShowToast?.(`Header image "${file.name}" loaded. Click Save MoM Settings to apply.`, 'success');
+      };
+      await persistDraftImmediately(
+        nextDraft,
+        `Header image "${file.name}" saved automatically to database!`
+      );
     } catch (err: any) {
       onShowToast?.(err?.message || 'Could not process header image.', 'error');
     }
     e.target.value = '';
   };
 
-  // Upload Custom HTML Header File (.html/.htm/.txt)
+  // Upload Custom HTML Header File (.html/.htm/.txt) — saves immediately to database
   const handleUploadHeaderHtml = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (ev) => {
+    reader.onload = async (ev) => {
       const text = String(ev.target?.result || '');
-      setDraftMom(prev => ({
-        ...prev,
+      const nextDraft: MomTemplateConfig = {
+        ...draftMom,
         headerHtmlContent: text,
         headerHtmlFileName: file.name
-      }));
-      onShowToast?.(`Header file "${file.name}" uploaded. Click Save MoM Settings to apply.`, 'success');
+      };
+      await persistDraftImmediately(
+        nextDraft,
+        `Header file "${file.name}" saved automatically to database!`
+      );
     };
     reader.readAsText(file);
     e.target.value = '';
   };
 
-  // Upload MoM Format Template File (.html/.htm/.txt/.md/.json)
+  // Upload MoM Format Template File (.html/.htm/.txt/.md/.json) — saves immediately to database
   const handleUploadMomFormat = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (ev) => {
+    reader.onload = async (ev) => {
       const text = String(ev.target?.result || '');
       if (file.name.toLowerCase().endsWith('.json')) {
         try {
           const parsed = JSON.parse(text);
-          setDraftMom(prev => ({
-            ...prev,
+          const nextDraft: MomTemplateConfig = {
+            ...draftMom,
             ...parsed,
             customFormatFileName: file.name
-          }));
-          onShowToast?.(`Loaded MoM JSON config "${file.name}".`, 'success');
+          };
+          await persistDraftImmediately(
+            nextDraft,
+            `MoM JSON config "${file.name}" saved automatically to database!`
+          );
         } catch {
           onShowToast?.('Invalid JSON format file.', 'error');
         }
       } else {
-        setDraftMom(prev => ({
-          ...prev,
+        const nextDraft: MomTemplateConfig = {
+          ...draftMom,
           layoutPreset: 'CUSTOM_TEMPLATE',
           customFormatContent: text,
           customFormatFileName: file.name
-        }));
-        onShowToast?.(`Uploaded MoM format template "${file.name}".`, 'success');
+        };
+        await persistDraftImmediately(
+          nextDraft,
+          `MoM format template "${file.name}" saved automatically to database!`
+        );
       }
     };
     reader.readAsText(file);
@@ -283,10 +358,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div>
                     <span className="font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
                       <Database className="w-4 h-4 text-emerald-600" />
-                      Sync All Tasks to Database
+                      Sync All Workspace Data to Database
                     </span>
                     <span className="text-emerald-700 dark:text-emerald-400 text-[11px]">
-                      Batch sync all current tasks directly into Firestore (and AWS MySQL if connected).
+                      Everything auto-saves automatically. Click below to force-sync all tasks, daily work logs, meeting notes, and MoM templates to Firestore &amp; AWS MySQL.
                     </span>
                   </div>
                   <button
@@ -411,11 +486,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <button
                         type="button"
                         onClick={() =>
-                          setDraftMom(prev => ({
-                            ...prev,
-                            headerImageDataUrl: undefined,
-                            headerImageName: undefined
-                          }))
+                          persistDraftImmediately(
+                            {
+                              ...draftMom,
+                              headerImageDataUrl: undefined,
+                              headerImageName: undefined
+                            },
+                            'Header image removed and database updated.'
+                          )
                         }
                         className="text-rose-600 hover:underline inline-flex items-center gap-1 cursor-pointer"
                       >
@@ -439,11 +517,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <button
                       type="button"
                       onClick={() =>
-                        setDraftMom(prev => ({
-                          ...prev,
-                          headerHtmlContent: undefined,
-                          headerHtmlFileName: undefined
-                        }))
+                        persistDraftImmediately(
+                          {
+                            ...draftMom,
+                            headerHtmlContent: undefined,
+                            headerHtmlFileName: undefined
+                          },
+                          'Custom HTML header removed and database updated.'
+                        )
                       }
                       className="text-rose-600 hover:underline inline-flex items-center gap-1 cursor-pointer"
                     >
@@ -509,12 +590,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <button
                       type="button"
                       onClick={() =>
-                        setDraftMom(prev => ({
-                          ...prev,
-                          layoutPreset: 'FORMAL_TABLE',
-                          customFormatContent: undefined,
-                          customFormatFileName: undefined
-                        }))
+                        persistDraftImmediately(
+                          {
+                            ...draftMom,
+                            layoutPreset: 'FORMAL_TABLE',
+                            customFormatContent: undefined,
+                            customFormatFileName: undefined
+                          },
+                          'Custom MoM format cleared and database updated.'
+                        )
                       }
                       className="text-rose-600 hover:underline inline-flex items-center gap-1 cursor-pointer"
                     >
@@ -642,32 +726,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2 shrink-0 bg-slate-50/70 dark:bg-slate-800/40">
-          {activeTab === 'MOM_TEMPLATE' ? (
-            <>
+        <div className="px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0 bg-slate-50/70 dark:bg-slate-800/40">
+          <div className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+            {activeTab === 'MOM_TEMPLATE' && autoSavedLabel ? 'Auto-saved to database' : ''}
+          </div>
+          <div className="flex items-center gap-2">
+            {activeTab === 'MOM_TEMPLATE' ? (
+              <>
+                <button
+                  onClick={onClose}
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 rounded-xl cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  onClick={handleSaveMom}
+                  disabled={isSavingMom}
+                  className="px-4 py-2 text-xs font-semibold bg-[#6C47FF] hover:bg-[#5B38EE] text-white rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>{isSavingMom ? 'Saving...' : 'Save & Done'}</span>
+                </button>
+              </>
+            ) : (
               <button
                 onClick={onClose}
-                className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 rounded-xl cursor-pointer"
+                className="px-4 py-2 text-xs font-semibold bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-xl cursor-pointer"
               >
-                Cancel
+                Close
               </button>
-              <button
-                onClick={handleSaveMom}
-                disabled={isSavingMom}
-                className="px-4 py-2 text-xs font-semibold bg-[#6C47FF] hover:bg-[#5B38EE] text-white rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Check className="w-4 h-4" />
-                <span>{isSavingMom ? 'Saving...' : 'Save MoM Format & Header'}</span>
-              </button>
-            </>
-          ) : (
-            <button
-              onClick={onClose}
-              className="px-4 py-2 text-xs font-semibold bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-xl cursor-pointer"
-            >
-              Close
-            </button>
-          )}
+            )}
+          </div>
         </div>
       </div>
     </div>

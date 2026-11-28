@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   FileText,
   Plus,
@@ -37,7 +37,7 @@ import {
 interface MeetingNotesViewProps {
   meetings: MeetingNote[];
   momTemplate: MomTemplateConfig;
-  onSaveMeeting: (meeting: MeetingNote) => Promise<void> | void;
+  onSaveMeeting: (meeting: MeetingNote, options?: { silent?: boolean }) => Promise<void> | void;
   onDeleteMeeting: (meetingId: string) => Promise<void> | void;
   onConvertPointToTask: (meeting: MeetingNote, point: MeetingPoint) => Promise<string | undefined>;
   onConvertPointToFollowUp: (meeting: MeetingNote, point: MeetingPoint) => Promise<string | undefined>;
@@ -100,6 +100,47 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
   const [newPointDue, setNewPointDue] = useState<string>(getTodayFormatted());
   const [newPointPriority, setNewPointPriority] = useState<Priority>('MEDIUM');
   const [newPointRemarks, setNewPointRemarks] = useState<string>('');
+  const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const baselineSnapshotRef = useRef<string>('');
+  const skipNextBaselineResetRef = useRef<boolean>(false);
+
+  const editorSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        refNumber,
+        title,
+        date,
+        startTime,
+        endTime,
+        venue,
+        chairperson,
+        department,
+        attendeesInput,
+        agenda,
+        summary,
+        nextMeetingDate,
+        preparedBy,
+        approvedBy,
+        points
+      }),
+    [
+      refNumber,
+      title,
+      date,
+      startTime,
+      endTime,
+      venue,
+      chairperson,
+      department,
+      attendeesInput,
+      agenda,
+      summary,
+      nextMeetingDate,
+      preparedBy,
+      approvedBy,
+      points
+    ]
+  );
 
   const startNewMeeting = () => {
     const nextRef = generateMeetingId(meetings);
@@ -119,6 +160,8 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
     setPreparedBy('');
     setApprovedBy('');
     setPoints([]);
+    setAutoSaveStatus('idle');
+    skipNextBaselineResetRef.current = true;
     setActiveSubTab('EDITOR');
   };
 
@@ -139,6 +182,8 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
     setPreparedBy(meeting.preparedBy || '');
     setApprovedBy(meeting.approvedBy || '');
     setPoints(meeting.points || []);
+    setAutoSaveStatus('idle');
+    skipNextBaselineResetRef.current = true;
     setActiveSubTab('EDITOR');
   };
 
@@ -146,6 +191,38 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
     setReportMeetingId(meeting.id);
     setActiveSubTab('PRINT_REPORT');
   };
+
+  // Capture baseline right after opening an existing or new meeting in the editor
+  useEffect(() => {
+    if (activeSubTab === 'EDITOR' && skipNextBaselineResetRef.current) {
+      baselineSnapshotRef.current = editorSnapshot;
+      skipNextBaselineResetRef.current = false;
+    }
+  }, [activeSubTab, editorSnapshot]);
+
+  // Automatic debounced save to database while editing a meeting note
+  useEffect(() => {
+    if (activeSubTab !== 'EDITOR') return;
+    if (skipNextBaselineResetRef.current) return;
+    if (!baselineSnapshotRef.current || editorSnapshot === baselineSnapshotRef.current) return;
+    if (!title.trim() && points.length === 0) return;
+
+    const timer = window.setTimeout(async () => {
+      const meetingObj = buildMeetingFromDraft();
+      setAutoSaveStatus('saving');
+      try {
+        await onSaveMeeting(meetingObj, { silent: true });
+        setEditingId(meetingObj.id);
+        setReportMeetingId(meetingObj.id);
+        baselineSnapshotRef.current = editorSnapshot;
+        setAutoSaveStatus('saved');
+      } catch {
+        setAutoSaveStatus('idle');
+      }
+    }, 750);
+
+    return () => window.clearTimeout(timer);
+  }, [activeSubTab, editorSnapshot, title, points.length]);
 
   const handleAddPointToDraft = () => {
     if (!newPointText.trim()) {
@@ -161,13 +238,31 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
       priority: newPointPriority,
       remarks: newPointRemarks.trim() || undefined
     };
-    setPoints(prev => [...prev, pt]);
+    const nextPoints = [...points, pt];
+    setPoints(nextPoints);
     setNewPointText('');
     setNewPointRemarks('');
+
+    // Auto-save immediately when adding a meeting point so it is never lost
+    const meetingObj = { ...buildMeetingFromDraft(), points: nextPoints };
+    setEditingId(meetingObj.id);
+    setReportMeetingId(meetingObj.id);
+    setAutoSaveStatus('saving');
+    Promise.resolve(onSaveMeeting(meetingObj, { silent: true }))
+      .then(() => setAutoSaveStatus('saved'))
+      .catch(() => setAutoSaveStatus('idle'));
   };
 
   const handleRemoveDraftPoint = (pointId: string) => {
-    setPoints(prev => prev.filter(p => p.id !== pointId));
+    const nextPoints = points.filter(p => p.id !== pointId);
+    setPoints(nextPoints);
+    if (editingId || title.trim()) {
+      const meetingObj = { ...buildMeetingFromDraft(), points: nextPoints };
+      setAutoSaveStatus('saving');
+      Promise.resolve(onSaveMeeting(meetingObj, { silent: true }))
+        .then(() => setAutoSaveStatus('saved'))
+        .catch(() => setAutoSaveStatus('idle'));
+    }
   };
 
   const buildMeetingFromDraft = (): MeetingNote => {
@@ -648,9 +743,22 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
       {activeSubTab === 'EDITOR' && (
         <div className="space-y-6">
           <div className="bg-white dark:bg-slate-900 border border-[#ECEEF5] dark:border-slate-800 rounded-2xl p-6 space-y-5">
-            <h2 className="text-sm font-bold text-[#1A1D2B] dark:text-white">
-              Meeting Details
-            </h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-[#1A1D2B] dark:text-white">
+                Meeting Details
+              </h2>
+              {autoSaveStatus === 'saving' && (
+                <span className="text-[11px] font-medium text-slate-400">
+                  Saving to database...
+                </span>
+              )}
+              {autoSaveStatus === 'saved' && (
+                <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Auto-saved to database
+                </span>
+              )}
+            </div>
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 text-xs">
               <div className="md:col-span-6 space-y-1">

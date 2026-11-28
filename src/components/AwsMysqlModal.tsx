@@ -17,21 +17,25 @@ import {
   KeyRound,
   Info
 } from 'lucide-react';
-import { Task } from '../types';
+import { Task, MeetingNote, MomTemplateConfig } from '../types';
 import { 
   checkMysqlStatus, 
   getMysqlSchemaText, 
   initializeMysqlTables, 
-  batchSaveTasksToMysqlApi, 
-  fetchTasksFromMysql,
-  MysqlStatusResponse 
+  syncAllToMysqlApi,
+  fetchAllFromMysqlApi,
+  MysqlStatusResponse,
+  MysqlFullWorkspaceData
 } from '../lib/mysqlApi';
 
 interface AwsMysqlModalProps {
   isOpen: boolean;
   onClose: () => void;
   tasks: Task[];
+  meetings?: MeetingNote[];
+  momTemplate?: MomTemplateConfig;
   onTasksLoadedFromMysql: (tasks: Task[]) => void;
+  onWorkspaceLoadedFromMysql?: (data: MysqlFullWorkspaceData) => void;
   onShowToast: (message: string, type: 'success' | 'info' | 'error') => void;
 }
 
@@ -39,7 +43,10 @@ export const AwsMysqlModal: React.FC<AwsMysqlModalProps> = ({
   isOpen,
   onClose,
   tasks,
+  meetings = [],
+  momTemplate,
   onTasksLoadedFromMysql,
+  onWorkspaceLoadedFromMysql,
   onShowToast
 }) => {
   const [activeTab, setActiveTab] = useState<'status' | 'sql' | 'guide'>('status');
@@ -107,17 +114,17 @@ export const AwsMysqlModal: React.FC<AwsMysqlModalProps> = ({
   };
 
   const handlePushToMysql = async () => {
-    if (!tasks || tasks.length === 0) {
-      onShowToast('No tasks available to sync.', 'info');
-      return;
-    }
     setIsSyncing(true);
     try {
-      const count = await batchSaveTasksToMysqlApi(tasks);
-      onShowToast(`Successfully synced ${count} tasks to AWS MySQL!`, 'success');
+      const result = await syncAllToMysqlApi({
+        tasks: tasks || [],
+        meetings: meetings || [],
+        momTemplate: momTemplate as MomTemplateConfig
+      });
+      onShowToast(result.message, 'success');
       await loadStatus();
     } catch (err: any) {
-      onShowToast(err.message || 'Failed to sync tasks to AWS MySQL', 'error');
+      onShowToast(err.message || 'Failed to sync workspace data to AWS MySQL', 'error');
     } finally {
       setIsSyncing(false);
     }
@@ -126,16 +133,24 @@ export const AwsMysqlModal: React.FC<AwsMysqlModalProps> = ({
   const handlePullFromMysql = async () => {
     setIsSyncing(true);
     try {
-      const mysqlTasks = await fetchTasksFromMysql();
-      if (mysqlTasks && mysqlTasks.length > 0) {
-        onTasksLoadedFromMysql(mysqlTasks);
-        onShowToast(`Loaded ${mysqlTasks.length} tasks from AWS MySQL!`, 'success');
+      const workspaceData = await fetchAllFromMysqlApi();
+      const totalItems = (workspaceData.tasks?.length || 0) + (workspaceData.meetings?.length || 0);
+      if (totalItems > 0 || workspaceData.momTemplate) {
+        if (onWorkspaceLoadedFromMysql) {
+          onWorkspaceLoadedFromMysql(workspaceData);
+        } else if (workspaceData.tasks?.length > 0) {
+          onTasksLoadedFromMysql(workspaceData.tasks);
+        }
+        onShowToast(
+          `Loaded ${workspaceData.tasks.length} task(s), ${workspaceData.meetings.length} meeting(s), and settings from AWS MySQL!`,
+          'success'
+        );
         onClose();
       } else {
-        onShowToast('AWS MySQL table is currently empty.', 'info');
+        onShowToast('AWS MySQL tables are currently empty.', 'info');
       }
     } catch (err: any) {
-      onShowToast(err.message || 'Failed to fetch tasks from AWS MySQL', 'error');
+      onShowToast(err.message || 'Failed to fetch data from AWS MySQL', 'error');
     } finally {
       setIsSyncing(false);
     }
@@ -273,15 +288,17 @@ export const AwsMysqlModal: React.FC<AwsMysqlModalProps> = ({
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-500 block">Tasks Table</span>
+                    <span className="text-slate-500 block">SQL Tables</span>
                     <span className={`font-bold block ${status?.tableExists ? 'text-emerald-600' : 'text-slate-500'}`}>
-                      {status?.tableExists ? 'Ready' : 'Not Created'}
+                      {status?.tableExists ? 'Ready (3 tables)' : 'Not Created'}
                     </span>
                   </div>
                   <div>
                     <span className="text-slate-500 block">Records in MySQL</span>
                     <span className="font-bold text-slate-900 dark:text-slate-200 block">
-                      {status?.taskCount !== undefined ? `${status.taskCount} tasks` : '—'}
+                      {status?.taskCount !== undefined
+                        ? `${status.taskCount} tasks · ${status.meetingCount || 0} MoMs`
+                        : '—'}
                     </span>
                   </div>
                 </div>
@@ -294,10 +311,10 @@ export const AwsMysqlModal: React.FC<AwsMysqlModalProps> = ({
                 <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2">
                   <div className="flex items-center gap-2">
                     <Layers className="w-4 h-4 text-indigo-600" />
-                    <span className="font-bold text-slate-900 dark:text-slate-100">1. Initialize Table in AWS</span>
+                    <span className="font-bold text-slate-900 dark:text-slate-100">1. Initialize Tables in AWS</span>
                   </div>
                   <p className="text-slate-500 dark:text-slate-400 text-[11px] leading-relaxed">
-                    Automatically executes the `CREATE TABLE IF NOT EXISTS tasks` statement in your AWS database.
+                    Creates `tasks`, `meetings`, and `app_settings` tables in your AWS database for automatic syncing of all data.
                   </p>
                   <button
                     onClick={handleCreateTables}
