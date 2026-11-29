@@ -113,10 +113,12 @@ export default function App() {
   });
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [isAuthReady, setIsAuthReady] = useState<boolean>(false);
+  const [isLocalMode, setIsLocalMode] = useState<boolean>(false);
   const [isLoadingDb, setIsLoadingDb] = useState<boolean>(true);
   const isMysqlConnectedRef = useRef<boolean>(false);
   const isPurgingLegacyRef = useRef<boolean>(false);
   const migratedUidRef = useRef<string | null>(null);
+  const authUserRef = useRef<User | null>(null);
   const tasksRef = useRef<Task[]>(tasks);
 
   useEffect(() => {
@@ -126,9 +128,12 @@ export default function App() {
   // Listen to Firebase Authentication state
   useEffect(() => {
     const unsubAuth = subscribeToAuthState((user) => {
+      authUserRef.current = user;
       setAuthUser(user);
       setIsAuthReady(true);
-      if (!user) {
+      if (user) {
+        setIsLocalMode(false);
+      } else {
         setIsLoadingDb(false);
         migratedUidRef.current = null;
       }
@@ -268,13 +273,17 @@ export default function App() {
     refreshMysqlStatus(true);
   }, []);
 
-  // Dual-database auto-persistence helpers (Firestore + AWS MySQL when connected)
+  // Dual-database auto-persistence helpers (Firestore when signed in + AWS MySQL when connected)
   const persistTaskAuto = async (task: Task): Promise<void> => {
-    try {
-      await saveTaskToDb(task);
-    } catch (err) {
+    if (authUserRef.current) {
+      try {
+        await saveTaskToDb(task);
+      } catch (err) {
+        enqueuePendingSync({ task });
+        throw err;
+      }
+    } else {
       enqueuePendingSync({ task });
-      throw err;
     }
     if (isMysqlConnectedRef.current) {
       try {
@@ -286,13 +295,14 @@ export default function App() {
   };
 
   const deleteTaskAuto = async (taskId: string): Promise<void> => {
-    // Also remove from pending queue if queued
     const q = readPendingQueue();
     if (q.tasks[taskId]) {
       delete q.tasks[taskId];
       writePendingQueue(q);
     }
-    await deleteTaskFromDb(taskId);
+    if (authUserRef.current) {
+      await deleteTaskFromDb(taskId);
+    }
     if (isMysqlConnectedRef.current) {
       try {
         await deleteTaskFromMysqlApi(taskId);
@@ -303,7 +313,12 @@ export default function App() {
   };
 
   const batchPersistTasksAuto = async (taskList: Task[]): Promise<number> => {
-    const count = await batchSaveTasksToDb(taskList);
+    let count = taskList.length;
+    if (authUserRef.current) {
+      count = await batchSaveTasksToDb(taskList);
+    } else {
+      taskList.forEach(t => enqueuePendingSync({ task: t }));
+    }
     if (isMysqlConnectedRef.current && taskList.length > 0) {
       try {
         await batchSaveTasksToMysqlApi(taskList);
@@ -318,7 +333,9 @@ export default function App() {
     const q = readPendingQueue();
     q.tasks = {};
     writePendingQueue(q);
-    await clearAllTasksFromDb(taskList);
+    if (authUserRef.current) {
+      await clearAllTasksFromDb(taskList);
+    }
     if (isMysqlConnectedRef.current) {
       try {
         await clearAllTasksFromMysqlApi();
@@ -329,11 +346,15 @@ export default function App() {
   };
 
   const persistMeetingAuto = async (meeting: MeetingNote): Promise<void> => {
-    try {
-      await saveMeetingToDb(meeting);
-    } catch (err) {
+    if (authUserRef.current) {
+      try {
+        await saveMeetingToDb(meeting);
+      } catch (err) {
+        enqueuePendingSync({ meeting });
+        throw err;
+      }
+    } else {
       enqueuePendingSync({ meeting });
-      throw err;
     }
     if (isMysqlConnectedRef.current) {
       try {
@@ -350,7 +371,9 @@ export default function App() {
       delete q.meetings[meetingId];
       writePendingQueue(q);
     }
-    await deleteMeetingFromDb(meetingId);
+    if (authUserRef.current) {
+      await deleteMeetingFromDb(meetingId);
+    }
     if (isMysqlConnectedRef.current) {
       try {
         await deleteMeetingFromMysqlApi(meetingId);
@@ -361,11 +384,15 @@ export default function App() {
   };
 
   const persistMomTemplateAuto = async (config: MomTemplateConfig): Promise<void> => {
-    try {
-      await saveMomTemplateToDb(config);
-    } catch (err) {
+    if (authUserRef.current) {
+      try {
+        await saveMomTemplateToDb(config);
+      } catch (err) {
+        enqueuePendingSync({ momTemplate: config });
+        throw err;
+      }
+    } else {
       enqueuePendingSync({ momTemplate: config });
-      throw err;
     }
     if (isMysqlConnectedRef.current) {
       try {
@@ -377,11 +404,15 @@ export default function App() {
   };
 
   const persistAppPrefsAuto = async (prefs: AppPrefsRecord): Promise<void> => {
-    try {
-      await saveAppPrefsToDb(prefs);
-    } catch (err) {
+    if (authUserRef.current) {
+      try {
+        await saveAppPrefsToDb(prefs);
+      } catch (err) {
+        enqueuePendingSync({ appPrefs: prefs });
+        console.warn('Background Firestore prefs auto-save queued for retry:', err);
+      }
+    } else {
       enqueuePendingSync({ appPrefs: prefs });
-      console.warn('Background Firestore prefs auto-save queued for retry:', err);
     }
     if (isMysqlConnectedRef.current) {
       try {
@@ -1994,12 +2025,13 @@ export default function App() {
     );
   }
 
-  // Require Google Sign-In so all data saves privately and securely to Firebase Firestore
-  if (!authUser) {
+  // Show Google Sign-In screen unless already signed in or user chose Local Mode
+  if (!authUser && !isLocalMode) {
     return (
       <FirebaseAuthGate
         localTaskCount={tasks.length}
         localMeetingCount={meetings.length}
+        onContinueLocal={() => setIsLocalMode(true)}
       />
     );
   }
@@ -2047,6 +2079,7 @@ export default function App() {
           onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
           authUser={authUser}
           onSignOut={handleSignOut}
+          onSignInFirebase={() => setIsLocalMode(false)}
         />
 
         {/* Floating Auto-Sync Notification Banner */}

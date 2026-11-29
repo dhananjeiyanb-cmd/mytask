@@ -1,10 +1,25 @@
-import { signInWithPopup, GoogleAuthProvider, onAuthStateChanged } from 'firebase/auth';
+import {
+  signInWithPopup,
+  signInWithCredential,
+  GoogleAuthProvider,
+  onAuthStateChanged
+} from 'firebase/auth';
 import { auth, googleProvider, upsertUserProfile } from './firebase';
+import firebaseConfigData from '../../firebase-applet-config.json';
 
 export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/calendar.events',
   'https://www.googleapis.com/auth/tasks'
 ];
+
+const GIS_SIGNIN_SCOPES = [
+  'openid',
+  'https://www.googleapis.com/auth/userinfo.email',
+  'https://www.googleapis.com/auth/userinfo.profile',
+  ...WORKSPACE_SCOPES
+];
+
+const CLIENT_ID = firebaseConfigData.oAuthClientId || '';
 
 export interface GoogleUserInfo {
   email: string;
@@ -44,12 +59,128 @@ export const subscribeToGoogleAuth = (
   };
 };
 
-// Kept as a no-op helper for backward compatibility with callers
-export const loadGoogleGsiScript = (): Promise<void> => Promise.resolve();
+/**
+ * Preload Google Identity Services script so OAuth popup launches synchronously inside click events.
+ */
+export const loadGoogleGsiScript = (): Promise<void> => {
+  return new Promise((resolve) => {
+    if (typeof window !== 'undefined' && (window as any).google?.accounts?.oauth2) {
+      resolve();
+      return;
+    }
+    const existing = document.getElementById('google-gsi-client');
+    if (existing) {
+      existing.addEventListener('load', () => resolve(), { once: true });
+      setTimeout(resolve, 400);
+      return;
+    }
+    const script = document.createElement('script');
+    script.id = 'google-gsi-client';
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.onload = () => resolve();
+    script.onerror = () => resolve();
+    document.head.appendChild(script);
+  });
+};
 
 /**
- * Primary Google Sign-In using Firebase Authentication with Google Workspace scopes
- * (Google Calendar + Google Tasks) in one single popup.
+ * Obtain a Google OAuth access token via Google Identity Services using the applet's
+ * configured oAuthClientId, then exchange it with Firebase Auth via signInWithCredential.
+ * This avoids Firebase Auth's /__/auth/handler popup and prevents auth/unauthorized-domain errors.
+ */
+const signInViaGsiAndFirebaseCredential = async (): Promise<{
+  user: GoogleUserInfo;
+  accessToken: string;
+}> => {
+  if (!CLIENT_ID) {
+    throw new Error('OAuth client ID not configured.');
+  }
+  await loadGoogleGsiScript();
+
+  const accessToken = await new Promise<string>((resolve, reject) => {
+    if (typeof window === 'undefined' || !(window as any).google?.accounts?.oauth2) {
+      reject(new Error('Google Identity Services script is still loading. Please try again.'));
+      return;
+    }
+
+    try {
+      const client = (window as any).google.accounts.oauth2.initTokenClient({
+        client_id: CLIENT_ID,
+        scope: GIS_SIGNIN_SCOPES.join(' '),
+        prompt: 'select_account',
+        callback: (tokenResponse: any) => {
+          if (tokenResponse?.error) {
+            if (
+              tokenResponse.error === 'popup_blocked_by_browser' ||
+              tokenResponse.error === 'popup_closed_by_user'
+            ) {
+              reject(
+                new Error(
+                  'Google Sign-In popup was closed or blocked. Please allow popups and try again.'
+                )
+              );
+              return;
+            }
+            reject(
+              new Error(
+                tokenResponse.error_description ||
+                  tokenResponse.error ||
+                  'Google authorization failed.'
+              )
+            );
+            return;
+          }
+          if (!tokenResponse?.access_token) {
+            reject(new Error('No access token returned by Google.'));
+            return;
+          }
+          resolve(tokenResponse.access_token);
+        },
+        error_callback: (err: any) => {
+          if (err?.type === 'popup_failed_to_open' || err?.type === 'popup_blocked_by_browser') {
+            reject(
+              new Error(
+                'Google Sign-In popup was blocked by your browser. Please allow popups for this site and try again.'
+              )
+            );
+          } else if (err?.type === 'popup_closed') {
+            reject(new Error('Sign-in window was closed. Click Sign in with Google to try again.'));
+          } else {
+            reject(new Error(err?.message || 'Google Sign-In popup could not complete.'));
+          }
+        }
+      });
+
+      client.requestAccessToken();
+    } catch (err) {
+      reject(err);
+    }
+  });
+
+  // Exchange the Google OAuth access token for a verified Firebase Auth session
+  const credential = GoogleAuthProvider.credential(null, accessToken);
+  const fbResult = await signInWithCredential(auth, credential);
+
+  const userInfo: GoogleUserInfo = {
+    email: fbResult.user.email || '',
+    name: fbResult.user.displayName || fbResult.user.email || 'Google User',
+    photoURL: fbResult.user.photoURL || undefined,
+    uid: fbResult.user.uid
+  };
+
+  setCachedGoogleToken(accessToken, userInfo.email, userInfo);
+  await upsertUserProfile(fbResult.user).catch(() => {});
+
+  return { user: userInfo, accessToken };
+};
+
+/**
+ * Primary Google Sign-In:
+ * 1. Uses GIS Token Client (configured with this app's OAuth client ID) + Firebase signInWithCredential
+ *    to bypass Firebase auth/unauthorized-domain while obtaining BOTH Firebase Auth and Workspace scopes.
+ * 2. Falls back to Firebase Auth signInWithPopup if GIS fails for non-popup reasons.
  */
 export const universalGoogleSignIn = async (): Promise<{
   user: GoogleUserInfo;
@@ -57,6 +188,21 @@ export const universalGoogleSignIn = async (): Promise<{
 }> => {
   isSigningIn = true;
   try {
+    try {
+      return await signInViaGsiAndFirebaseCredential();
+    } catch (gsiErr: any) {
+      const gsiMsg = String(gsiErr?.message || '');
+      // Do not double-open a popup if the user closed it or browser blocked popups
+      if (
+        gsiMsg.toLowerCase().includes('popup') ||
+        gsiMsg.toLowerCase().includes('closed')
+      ) {
+        throw gsiErr;
+      }
+      console.warn('GIS credential sign-in fell back to Firebase signInWithPopup:', gsiMsg);
+    }
+
+    // Fallback: standard Firebase Auth signInWithPopup
     const fbResult = await signInWithPopup(auth, googleProvider);
     const credential = GoogleAuthProvider.credentialFromResult(fbResult);
     const accessToken = credential?.accessToken;

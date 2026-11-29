@@ -10,7 +10,8 @@ import {
   CheckSquare,
   Database,
   Clock,
-  LogOut
+  LogOut,
+  Cloud
 } from 'lucide-react';
 import { Task, NotificationItem } from '../types';
 
@@ -43,6 +44,7 @@ interface HeaderProps {
   onSelectTask?: (task: Task) => void;
   authUser?: HeaderAuthUser | null;
   onSignOut?: () => void;
+  onSignInFirebase?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -62,7 +64,8 @@ export const Header: React.FC<HeaderProps> = ({
   isDarkMode = false,
   onToggleDarkMode = () => {},
   authUser,
-  onSignOut
+  onSignOut,
+  onSignInFirebase
 }) => {
   const unreadCount =
     unreadNotificationCount !== undefined
@@ -171,7 +174,7 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
-          {authUser && (
+          {authUser ? (
             <div className="flex items-center gap-1.5 pl-1.5 ml-1 border-l border-[#ECEEF5] dark:border-slate-800">
               {authUser.photoURL ? (
                 <img
@@ -199,7 +202,16 @@ export const Header: React.FC<HeaderProps> = ({
                 </button>
               )}
             </div>
-          )}
+          ) : onSignInFirebase ? (
+            <button
+              onClick={onSignInFirebase}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 ml-1 text-xs font-semibold text-white bg-[#6C47FF] hover:bg-[#5B35F5] rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+              title="Sign in with Gmail to sync all data with Firebase"
+            >
+              <Cloud className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Sign in</span>
+            </button>
+          ) : null}
         </div>
       </div>
     </header>
