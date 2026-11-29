@@ -116,7 +116,7 @@ export const FirebaseAuthGate: React.FC<FirebaseAuthGateProps> = ({
             {unauthorizedDomain && (
               <div className="pt-1 space-y-2 text-[11px] text-slate-700 dark:text-slate-300">
                 <p>
-                  Add this domain in Firebase Console → <strong>Authentication → Settings → Authorized domains</strong>:
+                  To enable Google Sign-In on <strong>{unauthorizedDomain}</strong> (Vercel / custom domain), copy this domain and add it in Firebase Console → <strong>Authentication → Settings → Authorized domains → Add domain</strong>:
                 </p>
                 <div className="flex items-center gap-2 bg-white dark:bg-slate-900 border border-rose-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5">
                   <code className="flex-1 truncate font-mono text-[11px]">{unauthorizedDomain}</code>
@@ -144,7 +144,7 @@ export const FirebaseAuthGate: React.FC<FirebaseAuthGateProps> = ({
                   rel="noopener noreferrer"
                   className="inline-block font-semibold text-[#6C47FF] dark:text-indigo-400 underline"
                 >
-                  Open Firebase Authorized Domains →
+                  Open Firebase Authorized Domains ({firebaseConfigData.projectId}) →
                 </a>
               </div>
             )}

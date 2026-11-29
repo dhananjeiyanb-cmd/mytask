@@ -177,59 +177,77 @@ const signInViaGsiAndFirebaseCredential = async (): Promise<{
 };
 
 /**
+ * Standard Firebase Auth signInWithPopup (handles both Firebase Auth and Google Workspace scopes
+ * via Firebase's authorized authDomain handler, so Vercel / custom domains only need to be added
+ * once in Firebase Console -> Authentication -> Settings -> Authorized domains).
+ */
+const signInViaFirebasePopup = async (): Promise<{
+  user: GoogleUserInfo;
+  accessToken: string;
+}> => {
+  const fbResult = await signInWithPopup(auth, googleProvider);
+  const credential = GoogleAuthProvider.credentialFromResult(fbResult);
+  const accessToken = credential?.accessToken;
+
+  const userInfo: GoogleUserInfo = {
+    email: fbResult.user.email || '',
+    name: fbResult.user.displayName || fbResult.user.email || 'Google User',
+    photoURL: fbResult.user.photoURL || undefined,
+    uid: fbResult.user.uid
+  };
+
+  if (accessToken) {
+    setCachedGoogleToken(accessToken, userInfo.email, userInfo);
+  } else {
+    inMemoryUser = userInfo;
+    notifyAuthListeners();
+  }
+
+  await upsertUserProfile(fbResult.user).catch(() => {});
+
+  if (!accessToken) {
+    throw new Error(
+      'Signed in to Google, but Google Calendar permission was not granted. Please click Sign in with Google again and allow Calendar access.'
+    );
+  }
+
+  return { user: userInfo, accessToken };
+};
+
+/**
  * Primary Google Sign-In:
- * 1. Uses GIS Token Client (configured with this app's OAuth client ID) + Firebase signInWithCredential
- *    to bypass Firebase auth/unauthorized-domain while obtaining BOTH Firebase Auth and Workspace scopes.
- * 2. Falls back to Firebase Auth signInWithPopup if GIS fails for non-popup reasons.
+ * - On AI Studio preview URLs (*.run.app): uses GIS Token Client + Firebase signInWithCredential first,
+ *   falling back to Firebase signInWithPopup.
+ * - On Vercel (*.vercel.app) & custom production domains: uses Firebase signInWithPopup first so adding
+ *   the Vercel domain in Firebase Authorized Domains enables both Firebase Auth and Google Calendar/Tasks.
  */
 export const universalGoogleSignIn = async (): Promise<{
   user: GoogleUserInfo;
   accessToken: string;
 }> => {
   isSigningIn = true;
+  const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+  const isAiStudioPreview = hostname.endsWith('.run.app');
+
   try {
-    try {
-      return await signInViaGsiAndFirebaseCredential();
-    } catch (gsiErr: any) {
-      const gsiMsg = String(gsiErr?.message || '');
-      // Do not double-open a popup if the user closed it or browser blocked popups
-      if (
-        gsiMsg.toLowerCase().includes('popup') ||
-        gsiMsg.toLowerCase().includes('closed')
-      ) {
-        throw gsiErr;
+    if (isAiStudioPreview) {
+      try {
+        return await signInViaGsiAndFirebaseCredential();
+      } catch (gsiErr: any) {
+        const gsiMsg = String(gsiErr?.message || '');
+        if (
+          gsiMsg.toLowerCase().includes('popup') ||
+          gsiMsg.toLowerCase().includes('closed')
+        ) {
+          throw gsiErr;
+        }
+        console.warn('GIS credential sign-in fell back to Firebase signInWithPopup:', gsiMsg);
       }
-      console.warn('GIS credential sign-in fell back to Firebase signInWithPopup:', gsiMsg);
+      return await signInViaFirebasePopup();
     }
 
-    // Fallback: standard Firebase Auth signInWithPopup
-    const fbResult = await signInWithPopup(auth, googleProvider);
-    const credential = GoogleAuthProvider.credentialFromResult(fbResult);
-    const accessToken = credential?.accessToken;
-
-    const userInfo: GoogleUserInfo = {
-      email: fbResult.user.email || '',
-      name: fbResult.user.displayName || fbResult.user.email || 'Google User',
-      photoURL: fbResult.user.photoURL || undefined,
-      uid: fbResult.user.uid
-    };
-
-    if (accessToken) {
-      setCachedGoogleToken(accessToken, userInfo.email, userInfo);
-    } else {
-      inMemoryUser = userInfo;
-      notifyAuthListeners();
-    }
-
-    await upsertUserProfile(fbResult.user).catch(() => {});
-
-    if (!accessToken) {
-      throw new Error(
-        'Signed in to Google, but Google Calendar permission was not granted. Please click Sign in with Google again and allow Calendar access.'
-      );
-    }
-
-    return { user: userInfo, accessToken };
+    // Vercel / localhost / custom domains: use Firebase popup first
+    return await signInViaFirebasePopup();
   } catch (fbErr: any) {
     if (fbErr?.code === 'auth/popup-blocked') {
       throw new Error(
