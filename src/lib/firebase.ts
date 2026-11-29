@@ -4,6 +4,11 @@ import {
   GoogleAuthProvider,
   signInWithPopup,
   signInWithCredential,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  sendPasswordResetEmail,
+  sendEmailVerification,
+  updateProfile,
   signOut,
   onAuthStateChanged,
   User
@@ -501,8 +506,38 @@ const getRequiredUid = (): string => {
 };
 
 // ============================================================================
-// 6. Firebase Authentication Helpers (Google Sign-In via Popup)
+// 6. Firebase Authentication Helpers (Email/Password + Google Sign-In)
 // ============================================================================
+export const registerWithEmailPassword = async (
+  displayName: string,
+  email: string,
+  password: string
+): Promise<User> => {
+  const cleanEmail = email.trim();
+  const cleanName = displayName.trim() || cleanEmail.split('@')[0] || 'User';
+  const result = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+  await updateProfile(result.user, { displayName: cleanName }).catch(() => {});
+  await sendEmailVerification(result.user).catch(() => {});
+  await upsertUserProfile({
+    ...result.user,
+    displayName: cleanName
+  } as User).catch(() => {});
+  return result.user;
+};
+
+export const loginWithEmailPassword = async (
+  email: string,
+  password: string
+): Promise<User> => {
+  const result = await signInWithEmailAndPassword(auth, email.trim(), password);
+  await upsertUserProfile(result.user).catch(() => {});
+  return result.user;
+};
+
+export const resetPasswordByEmail = async (email: string): Promise<void> => {
+  await sendPasswordResetEmail(auth, email.trim());
+};
+
 export const signInWithGoogleAccessToken = async (accessToken: string): Promise<User> => {
   const credential = GoogleAuthProvider.credential(null, accessToken);
   const result = await signInWithCredential(auth, credential);
