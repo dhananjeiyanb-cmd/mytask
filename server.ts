@@ -19,6 +19,17 @@ import {
   SQL_SCHEMA_DDL,
   getMysqlConfig
 } from './server/mysql.js';
+import {
+  verifyFirebaseIdToken,
+  getVapidPublicInfo,
+  validatePushSubscription,
+  registerUserSubscription,
+  removeUserSubscription,
+  updateUserSchedule,
+  getUserPushStatus,
+  sendPushToUser,
+  startPushScheduler
+} from './server/pushScheduler.js';
 
 async function startServer() {
   const app = express();
@@ -31,6 +42,84 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
   });
+
+  // =========================================================================
+  // Web Push & Background Reminder Scheduler Routes (Authenticated)
+  // =========================================================================
+  app.get('/api/push/vapid-public-key', (_req, res) => {
+    const info = getVapidPublicInfo();
+    res.json({
+      success: true,
+      publicKey: info.publicKey,
+      configuredViaEnv: info.configuredViaEnv
+    });
+  });
+
+  app.get('/api/push/status', async (req, res) => {
+    const user = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!user) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
+    res.json({ success: true, ...getUserPushStatus(user.uid) });
+  });
+
+  app.post('/api/push/subscribe', async (req, res) => {
+    const user = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!user) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
+    const validSub = validatePushSubscription(req.body?.subscription);
+    if (!validSub) {
+      return res.status(400).json({ success: false, message: 'Invalid HTTPS push subscription payload' });
+    }
+    const count = registerUserSubscription(user.uid, validSub);
+    res.json({ success: true, subscriptionCount: count });
+  });
+
+  app.post('/api/push/unsubscribe', async (req, res) => {
+    const user = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!user) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
+    const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint : undefined;
+    const count = removeUserSubscription(user.uid, endpoint);
+    res.json({ success: true, subscriptionCount: count });
+  });
+
+  app.post('/api/push/sync-schedule', async (req, res) => {
+    const user = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!user) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
+    if (!req.body || typeof req.body !== 'object') {
+      return res.status(400).json({ success: false, message: 'Invalid schedule payload' });
+    }
+    updateUserSchedule(user.uid, req.body);
+    res.json({ success: true, ...getUserPushStatus(user.uid) });
+  });
+
+  app.post('/api/push/test', async (req, res) => {
+    const user = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!user) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
+    const result = await sendPushToUser(user.uid, {
+      title: 'WATER & HABIT PUSH TEST',
+      body: 'Background Web Push is active and connected to your device.',
+      tag: `push-test-${Date.now()}`,
+      url: '/?view=HABIT_TRACKER&tab=WATER',
+      category: 'WATER'
+    });
+    if (result.sent === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'No active push subscription registered on this browser. Enable Background Push first.'
+      });
+    }
+    res.json({ success: true, ...result });
+  });
+
+  startPushScheduler();
 
   // AWS MySQL Status & Configuration Check
   app.get('/api/mysql/status', async (_req, res) => {

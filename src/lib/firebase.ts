@@ -44,7 +44,15 @@ import {
   ReminderItem,
   ReminderType,
   ReminderRecurrence,
-  PersonalSubTab
+  PersonalSubTab,
+  HabitItem,
+  HabitLog,
+  WaterLog,
+  DailyRoutineItem,
+  HabitSettingsDoc,
+  HabitScheduleType,
+  HabitStatus,
+  HabitLogStatus
 } from '../types';
 
 // ============================================================================
@@ -147,6 +155,11 @@ const MEETINGS_COLLECTION = 'meetings';
 const MOM_TEMPLATES_COLLECTION = 'momTemplates';
 const APP_PREFS_COLLECTION = 'appPrefs';
 const REMINDERS_COLLECTION = 'reminders';
+const HABITS_COLLECTION = 'habits';
+const HABIT_LOGS_COLLECTION = 'habitLogs';
+const WATER_LOGS_COLLECTION = 'waterLogs';
+const DAILY_ROUTINES_COLLECTION = 'dailyRoutines';
+const HABIT_SETTINGS_COLLECTION = 'habitSettings';
 
 const ID_REGEX = /^[a-zA-Z0-9_-]+$/;
 
@@ -213,15 +226,25 @@ const VALID_REMINDER_RECURRENCES = new Set<ReminderRecurrence>([
 const knownTaskIds = new Set<string>();
 const knownMeetingIds = new Set<string>();
 const knownReminderIds = new Set<string>();
+const knownHabitIds = new Set<string>();
+const knownHabitLogIds = new Set<string>();
+const knownWaterLogIds = new Set<string>();
+const knownDailyRoutineIds = new Set<string>();
 let knownMomTemplateExists = false;
 let knownAppPrefsExists = false;
+let knownHabitSettingsExists = false;
 
 export const resetKnownDocumentCache = () => {
   knownTaskIds.clear();
   knownMeetingIds.clear();
   knownReminderIds.clear();
+  knownHabitIds.clear();
+  knownHabitLogIds.clear();
+  knownWaterLogIds.clear();
+  knownDailyRoutineIds.clear();
   knownMomTemplateExists = false;
   knownAppPrefsExists = false;
+  knownHabitSettingsExists = false;
 };
 
 // ============================================================================
@@ -1275,3 +1298,593 @@ export const deleteReminderFromDb = async (reminderId: string): Promise<void> =>
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 };
+
+export const getCurrentUserIdToken = async (): Promise<string | null> => {
+  const user = auth.currentUser;
+  if (!user) return null;
+  try {
+    return await user.getIdToken();
+  } catch {
+    return null;
+  }
+};
+
+// ============================================================================
+// 12. Habits Collection CRUD & Real-Time Listener
+// ============================================================================
+const VALID_HABIT_SCHEDULES = new Set<HabitScheduleType>(['DAILY', 'WEEKLY', 'CUSTOM']);
+const VALID_HABIT_STATUSES = new Set<HabitStatus>(['ACTIVE', 'PAUSED', 'ARCHIVED']);
+const VALID_HABIT_LOG_STATUSES = new Set<HabitLogStatus>(['COMPLETED', 'SKIPPED', 'MISSED']);
+
+const sanitizeDays = (days: unknown): number[] => {
+  if (!Array.isArray(days)) return [0, 1, 2, 3, 4, 5, 6];
+  const unique = Array.from(
+    new Set(
+      days
+        .map((d) => Number(d))
+        .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+    )
+  ).sort((a, b) => a - b);
+  return unique.slice(0, 7);
+};
+
+const buildHabitPayload = (
+  habit: HabitItem,
+  ownerId: string,
+  forUpdate: boolean
+): Record<string, unknown> => {
+  const safeId = sanitizeId(habit.id, 'HAB');
+  const scheduleType: HabitScheduleType = VALID_HABIT_SCHEDULES.has(habit.scheduleType)
+    ? habit.scheduleType
+    : 'DAILY';
+  const status: HabitStatus = VALID_HABIT_STATUSES.has(habit.status) ? habit.status : 'ACTIVE';
+  const targetFreq = Number.isFinite(habit.targetFrequency)
+    ? Math.max(1, Math.min(100, Math.round(habit.targetFrequency)))
+    : 1;
+
+  const payload: Record<string, unknown> = {
+    name: clampStr(habit.name, 200).trim() || 'Untitled Habit',
+    description: clampStr(habit.description || '', 2000),
+    category: clampStr(habit.category || 'Health & Fitness', 80),
+    icon: clampStr(habit.icon || 'Sparkles', 64),
+    color: clampStr(habit.color || '#0284c7', 32),
+    startDate: clampStr(habit.startDate, 32, new Date().toISOString().split('T')[0]),
+    targetFrequency: targetFreq,
+    scheduleType,
+    specificDays: sanitizeDays(habit.specificDays),
+    reminderEnabled: Boolean(habit.reminderEnabled),
+    status,
+    soundEnabled: habit.soundEnabled !== false,
+    updatedAtIso: new Date().toISOString()
+  };
+
+  if (typeof habit.reminderTime === 'string') payload.reminderTime = clampStr(habit.reminderTime, 16);
+  if (typeof habit.reminderIntervalMinutes === 'number' && Number.isFinite(habit.reminderIntervalMinutes)) {
+    payload.reminderIntervalMinutes = Math.max(5, Math.min(1440, Math.round(habit.reminderIntervalMinutes)));
+  }
+  if (typeof habit.startTime === 'string') payload.startTime = clampStr(habit.startTime, 16);
+  if (typeof habit.endTime === 'string') payload.endTime = clampStr(habit.endTime, 16);
+  if (typeof habit.goalDurationDays === 'number' && Number.isFinite(habit.goalDurationDays)) {
+    payload.goalDurationDays = Math.max(1, Math.min(3650, Math.round(habit.goalDurationDays)));
+  }
+
+  if (!forUpdate) {
+    payload.id = safeId;
+    payload.ownerId = ownerId;
+    payload.createdAtIso = typeof habit.createdAt === 'string' ? clampStr(habit.createdAt, 64) : new Date().toISOString();
+    payload.createdAt = serverTimestamp();
+  }
+  payload.updatedAt = serverTimestamp();
+  return payload;
+};
+
+const mapDocToHabit = (id: string, data: Record<string, any>): HabitItem => {
+  const { ownerId: _o, createdAt: _c, updatedAt: _u, createdAtIso, updatedAtIso, ...rest } = data;
+  return {
+    id,
+    ...rest,
+    createdAt: typeof createdAtIso === 'string' ? createdAtIso : new Date().toISOString(),
+    updatedAt: typeof updatedAtIso === 'string' ? updatedAtIso : new Date().toISOString()
+  } as HabitItem;
+};
+
+export const subscribeToHabits = (
+  uid: string,
+  onUpdate: (habits: HabitItem[]) => void,
+  onError?: (err: Error) => void
+) => {
+  const q = query(collection(db, HABITS_COLLECTION), where('ownerId', '==', uid));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: HabitItem[] = [];
+      knownHabitIds.clear();
+      snapshot.forEach((docSnap) => {
+        knownHabitIds.add(docSnap.id);
+        items.push(mapDocToHabit(docSnap.id, docSnap.data()));
+      });
+      onUpdate(items);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, HABITS_COLLECTION);
+      } catch (structuredErr) {
+        if (onError) onError(structuredErr as Error);
+      }
+    }
+  );
+};
+
+export const saveHabitToDb = async (habit: HabitItem): Promise<void> => {
+  if (!habit.id) return;
+  const ownerId = getRequiredUid();
+  const safeId = sanitizeId(habit.id, 'HAB');
+  const path = `${HABITS_COLLECTION}/${safeId}`;
+  const docRef = doc(db, HABITS_COLLECTION, safeId);
+  try {
+    let exists = knownHabitIds.has(safeId);
+    if (!exists) {
+      const snap = await getDoc(docRef);
+      exists = snap.exists();
+    }
+    if (exists) {
+      await updateDoc(docRef, buildHabitPayload({ ...habit, id: safeId }, ownerId, true));
+    } else {
+      await setDoc(docRef, buildHabitPayload({ ...habit, id: safeId }, ownerId, false));
+    }
+    knownHabitIds.add(safeId);
+  } catch (error) {
+    handleFirestoreError(error, knownHabitIds.has(safeId) ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+};
+
+export const deleteHabitFromDb = async (habitId: string): Promise<void> => {
+  if (!habitId) return;
+  getRequiredUid();
+  const safeId = sanitizeId(habitId, 'HAB');
+  const path = `${HABITS_COLLECTION}/${safeId}`;
+  try {
+    await deleteDoc(doc(db, HABITS_COLLECTION, safeId));
+    knownHabitIds.delete(safeId);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+};
+
+// ============================================================================
+// 13. Habit Logs Collection CRUD & Real-Time Listener
+// ============================================================================
+const buildHabitLogPayload = (
+  log: HabitLog,
+  ownerId: string,
+  forUpdate: boolean
+): Record<string, unknown> => {
+  const safeId = sanitizeId(log.id, 'HLOG');
+  const safeHabitId = sanitizeId(log.habitId, 'HAB');
+  const status: HabitLogStatus = VALID_HABIT_LOG_STATUSES.has(log.status) ? log.status : 'COMPLETED';
+  const count = Number.isFinite(log.completedCount)
+    ? Math.max(0, Math.min(100, Math.round(log.completedCount)))
+    : status === 'COMPLETED'
+    ? 1
+    : 0;
+
+  const payload: Record<string, unknown> = {
+    date: clampStr(log.date, 32, new Date().toISOString().split('T')[0]),
+    status,
+    completedCount: count,
+    completedAtIso: clampStr(log.completedAtIso || new Date().toISOString(), 64),
+    notes: clampStr(log.notes || '', 2000),
+    updatedAtIso: new Date().toISOString()
+  };
+
+  if (!forUpdate) {
+    payload.id = safeId;
+    payload.ownerId = ownerId;
+    payload.habitId = safeHabitId;
+    payload.createdAt = serverTimestamp();
+  }
+  payload.updatedAt = serverTimestamp();
+  return payload;
+};
+
+const mapDocToHabitLog = (id: string, data: Record<string, any>): HabitLog => {
+  const { ownerId: _o, createdAt: _c, updatedAt: _u, updatedAtIso, ...rest } = data;
+  return {
+    id,
+    ...rest,
+    updatedAt: typeof updatedAtIso === 'string' ? updatedAtIso : new Date().toISOString()
+  } as HabitLog;
+};
+
+export const subscribeToHabitLogs = (
+  uid: string,
+  onUpdate: (logs: HabitLog[]) => void,
+  onError?: (err: Error) => void
+) => {
+  const q = query(collection(db, HABIT_LOGS_COLLECTION), where('ownerId', '==', uid));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: HabitLog[] = [];
+      knownHabitLogIds.clear();
+      snapshot.forEach((docSnap) => {
+        knownHabitLogIds.add(docSnap.id);
+        items.push(mapDocToHabitLog(docSnap.id, docSnap.data()));
+      });
+      onUpdate(items);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, HABIT_LOGS_COLLECTION);
+      } catch (structuredErr) {
+        if (onError) onError(structuredErr as Error);
+      }
+    }
+  );
+};
+
+export const saveHabitLogToDb = async (log: HabitLog): Promise<void> => {
+  if (!log.id || !log.habitId) return;
+  const ownerId = getRequiredUid();
+  const safeId = sanitizeId(log.id, 'HLOG');
+  const path = `${HABIT_LOGS_COLLECTION}/${safeId}`;
+  const docRef = doc(db, HABIT_LOGS_COLLECTION, safeId);
+  try {
+    let exists = knownHabitLogIds.has(safeId);
+    if (!exists) {
+      const snap = await getDoc(docRef);
+      exists = snap.exists();
+    }
+    if (exists) {
+      await updateDoc(docRef, buildHabitLogPayload({ ...log, id: safeId }, ownerId, true));
+    } else {
+      await setDoc(docRef, buildHabitLogPayload({ ...log, id: safeId }, ownerId, false));
+    }
+    knownHabitLogIds.add(safeId);
+  } catch (error) {
+    handleFirestoreError(error, knownHabitLogIds.has(safeId) ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+};
+
+export const deleteHabitLogFromDb = async (logId: string): Promise<void> => {
+  if (!logId) return;
+  getRequiredUid();
+  const safeId = sanitizeId(logId, 'HLOG');
+  const path = `${HABIT_LOGS_COLLECTION}/${safeId}`;
+  try {
+    await deleteDoc(doc(db, HABIT_LOGS_COLLECTION, safeId));
+    knownHabitLogIds.delete(safeId);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+};
+
+// ============================================================================
+// 14. Water Logs Collection CRUD & Real-Time Listener
+// ============================================================================
+const buildWaterLogPayload = (
+  log: WaterLog,
+  ownerId: string,
+  forUpdate: boolean
+): Record<string, unknown> => {
+  const safeId = sanitizeId(log.id, 'WLOG');
+  const amountMl = Number.isFinite(log.amountMl)
+    ? Math.max(10, Math.min(5000, Math.round(log.amountMl)))
+    : 250;
+
+  const payload: Record<string, unknown> = {
+    date: clampStr(log.date, 32, new Date().toISOString().split('T')[0]),
+    time: clampStr(log.time, 16, '09:00'),
+    amountMl,
+    note: clampStr(log.note || '', 300),
+    createdAtIso: clampStr(log.createdAtIso || new Date().toISOString(), 64)
+  };
+
+  if (!forUpdate) {
+    payload.id = safeId;
+    payload.ownerId = ownerId;
+    payload.createdAt = serverTimestamp();
+  }
+  payload.updatedAt = serverTimestamp();
+  return payload;
+};
+
+const mapDocToWaterLog = (id: string, data: Record<string, any>): WaterLog => {
+  const { ownerId: _o, createdAt: _c, updatedAt: _u, ...rest } = data;
+  return { id, ...rest } as WaterLog;
+};
+
+export const subscribeToWaterLogs = (
+  uid: string,
+  onUpdate: (logs: WaterLog[]) => void,
+  onError?: (err: Error) => void
+) => {
+  const q = query(collection(db, WATER_LOGS_COLLECTION), where('ownerId', '==', uid));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: WaterLog[] = [];
+      knownWaterLogIds.clear();
+      snapshot.forEach((docSnap) => {
+        knownWaterLogIds.add(docSnap.id);
+        items.push(mapDocToWaterLog(docSnap.id, docSnap.data()));
+      });
+      items.sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
+      onUpdate(items);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, WATER_LOGS_COLLECTION);
+      } catch (structuredErr) {
+        if (onError) onError(structuredErr as Error);
+      }
+    }
+  );
+};
+
+export const saveWaterLogToDb = async (log: WaterLog): Promise<void> => {
+  if (!log.id) return;
+  const ownerId = getRequiredUid();
+  const safeId = sanitizeId(log.id, 'WLOG');
+  const path = `${WATER_LOGS_COLLECTION}/${safeId}`;
+  const docRef = doc(db, WATER_LOGS_COLLECTION, safeId);
+  try {
+    let exists = knownWaterLogIds.has(safeId);
+    if (!exists) {
+      const snap = await getDoc(docRef);
+      exists = snap.exists();
+    }
+    if (exists) {
+      await updateDoc(docRef, buildWaterLogPayload({ ...log, id: safeId }, ownerId, true));
+    } else {
+      await setDoc(docRef, buildWaterLogPayload({ ...log, id: safeId }, ownerId, false));
+    }
+    knownWaterLogIds.add(safeId);
+  } catch (error) {
+    handleFirestoreError(error, knownWaterLogIds.has(safeId) ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+};
+
+export const deleteWaterLogFromDb = async (logId: string): Promise<void> => {
+  if (!logId) return;
+  getRequiredUid();
+  const safeId = sanitizeId(logId, 'WLOG');
+  const path = `${WATER_LOGS_COLLECTION}/${safeId}`;
+  try {
+    await deleteDoc(doc(db, WATER_LOGS_COLLECTION, safeId));
+    knownWaterLogIds.delete(safeId);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+};
+
+// ============================================================================
+// 15. Daily Routines Collection CRUD & Real-Time Listener
+// ============================================================================
+const buildDailyRoutinePayload = (
+  routine: DailyRoutineItem,
+  ownerId: string,
+  forUpdate: boolean
+): Record<string, unknown> => {
+  const safeId = sanitizeId(routine.id, 'RTN');
+  const completedDates = Array.isArray(routine.completedDates)
+    ? Array.from(
+        new Set(
+          routine.completedDates
+            .filter((d): d is string => typeof d === 'string' && d.length >= 4)
+            .map((d) => d.slice(0, 32))
+        )
+      ).slice(-400)
+    : [];
+
+  const payload: Record<string, unknown> = {
+    title: clampStr(routine.title, 200).trim() || 'Routine Activity',
+    time: clampStr(routine.time, 16, '08:00'),
+    category: clampStr(routine.category || 'Productivity', 80),
+    repeatDays: sanitizeDays(routine.repeatDays),
+    reminderEnabled: Boolean(routine.reminderEnabled),
+    notes: clampStr(routine.notes || '', 2000),
+    completedDates,
+    isActive: routine.isActive !== false,
+    updatedAtIso: new Date().toISOString()
+  };
+
+  if (typeof routine.endTime === 'string') payload.endTime = clampStr(routine.endTime, 16);
+  if (typeof routine.linkedHabitId === 'string') payload.linkedHabitId = clampStr(routine.linkedHabitId, 128);
+
+  if (!forUpdate) {
+    payload.id = safeId;
+    payload.ownerId = ownerId;
+    payload.createdAtIso = typeof routine.createdAt === 'string' ? clampStr(routine.createdAt, 64) : new Date().toISOString();
+    payload.createdAt = serverTimestamp();
+  }
+  payload.updatedAt = serverTimestamp();
+  return payload;
+};
+
+const mapDocToDailyRoutine = (id: string, data: Record<string, any>): DailyRoutineItem => {
+  const { ownerId: _o, createdAt: _c, updatedAt: _u, createdAtIso, updatedAtIso, ...rest } = data;
+  return {
+    id,
+    ...rest,
+    createdAt: typeof createdAtIso === 'string' ? createdAtIso : new Date().toISOString(),
+    updatedAt: typeof updatedAtIso === 'string' ? updatedAtIso : new Date().toISOString()
+  } as DailyRoutineItem;
+};
+
+export const subscribeToDailyRoutines = (
+  uid: string,
+  onUpdate: (routines: DailyRoutineItem[]) => void,
+  onError?: (err: Error) => void
+) => {
+  const q = query(collection(db, DAILY_ROUTINES_COLLECTION), where('ownerId', '==', uid));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: DailyRoutineItem[] = [];
+      knownDailyRoutineIds.clear();
+      snapshot.forEach((docSnap) => {
+        knownDailyRoutineIds.add(docSnap.id);
+        items.push(mapDocToDailyRoutine(docSnap.id, docSnap.data()));
+      });
+      items.sort((a, b) => a.time.localeCompare(b.time));
+      onUpdate(items);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, DAILY_ROUTINES_COLLECTION);
+      } catch (structuredErr) {
+        if (onError) onError(structuredErr as Error);
+      }
+    }
+  );
+};
+
+export const saveDailyRoutineToDb = async (routine: DailyRoutineItem): Promise<void> => {
+  if (!routine.id) return;
+  const ownerId = getRequiredUid();
+  const safeId = sanitizeId(routine.id, 'RTN');
+  const path = `${DAILY_ROUTINES_COLLECTION}/${safeId}`;
+  const docRef = doc(db, DAILY_ROUTINES_COLLECTION, safeId);
+  try {
+    let exists = knownDailyRoutineIds.has(safeId);
+    if (!exists) {
+      const snap = await getDoc(docRef);
+      exists = snap.exists();
+    }
+    if (exists) {
+      await updateDoc(docRef, buildDailyRoutinePayload({ ...routine, id: safeId }, ownerId, true));
+    } else {
+      await setDoc(docRef, buildDailyRoutinePayload({ ...routine, id: safeId }, ownerId, false));
+    }
+    knownDailyRoutineIds.add(safeId);
+  } catch (error) {
+    handleFirestoreError(error, knownDailyRoutineIds.has(safeId) ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+};
+
+export const deleteDailyRoutineFromDb = async (routineId: string): Promise<void> => {
+  if (!routineId) return;
+  getRequiredUid();
+  const safeId = sanitizeId(routineId, 'RTN');
+  const path = `${DAILY_ROUTINES_COLLECTION}/${safeId}`;
+  try {
+    await deleteDoc(doc(db, DAILY_ROUTINES_COLLECTION, safeId));
+    knownDailyRoutineIds.delete(safeId);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+};
+
+// ============================================================================
+// 16. Habit & Water Reminder Settings (Per-User Document)
+// ============================================================================
+const buildHabitSettingsPayload = (
+  settings: HabitSettingsDoc,
+  ownerId: string,
+  forUpdate: boolean
+): Record<string, unknown> => {
+  const water = stripUndefinedDeep({
+    enabled: Boolean(settings.water?.enabled ?? true),
+    dailyTargetMl: Math.max(500, Math.min(10000, Math.round(Number(settings.water?.dailyTargetMl) || 2500))),
+    glassSizeMl: Math.max(50, Math.min(1500, Math.round(Number(settings.water?.glassSizeMl) || 250))),
+    intervalMinutes: Math.max(5, Math.min(480, Math.round(Number(settings.water?.intervalMinutes) || 45))),
+    startTime: clampStr(settings.water?.startTime, 16, '09:00'),
+    endTime: clampStr(settings.water?.endTime, 16, '18:00'),
+    activeDays: sanitizeDays(settings.water?.activeDays),
+    soundEnabled: settings.water?.soundEnabled !== false,
+    autoPauseWhenGoalReached: settings.water?.autoPauseWhenGoalReached !== false
+  });
+
+  const notifications = stripUndefinedDeep({
+    inAppPopupEnabled: settings.notifications?.inAppPopupEnabled !== false,
+    desktopNotificationEnabled: Boolean(settings.notifications?.desktopNotificationEnabled),
+    backgroundPushEnabled: Boolean(settings.notifications?.backgroundPushEnabled),
+    soundEnabled: settings.notifications?.soundEnabled !== false,
+    soundVolume: Math.max(0, Math.min(1, Number(settings.notifications?.soundVolume ?? 0.6))),
+    defaultSnoozeMinutes: Math.max(1, Math.min(120, Math.round(Number(settings.notifications?.defaultSnoozeMinutes) || 10))),
+    quietHoursEnabled: Boolean(settings.notifications?.quietHoursEnabled),
+    quietHoursStart: clampStr(settings.notifications?.quietHoursStart, 16, '22:30'),
+    quietHoursEnd: clampStr(settings.notifications?.quietHoursEnd, 16, '06:30'),
+    timezone: clampStr(settings.notifications?.timezone, 64, 'Asia/Kolkata'),
+    dateFormat: settings.notifications?.dateFormat || 'DD/MM/YYYY',
+    clockFormat: settings.notifications?.clockFormat === '24H' ? '24H' : '12H'
+  });
+
+  const snoozedReminders = Array.isArray(settings.snoozedReminders)
+    ? settings.snoozedReminders.filter((s) => s && typeof s === 'object').slice(0, 100).map((s) => stripUndefinedDeep(s))
+    : [];
+
+  const notificationLogs = Array.isArray(settings.notificationLogs)
+    ? settings.notificationLogs.filter((l) => l && typeof l === 'object').slice(0, 200).map((l) => stripUndefinedDeep(l))
+    : [];
+
+  const payload: Record<string, unknown> = {
+    water,
+    notifications,
+    snoozedReminders,
+    notificationLogs,
+    updatedAtIso: new Date().toISOString()
+  };
+
+  if (!forUpdate) {
+    payload.ownerId = ownerId;
+    payload.createdAt = serverTimestamp();
+  }
+  payload.updatedAt = serverTimestamp();
+  return payload;
+};
+
+export const subscribeToHabitSettings = (
+  uid: string,
+  onUpdate: (settings: HabitSettingsDoc | null) => void,
+  onError?: (err: Error) => void
+) => {
+  const path = `${HABIT_SETTINGS_COLLECTION}/${uid}`;
+  const docRef = doc(db, HABIT_SETTINGS_COLLECTION, uid);
+  return onSnapshot(
+    docRef,
+    (docSnap) => {
+      if (docSnap.exists()) {
+        knownHabitSettingsExists = true;
+        const { ownerId: _o, createdAt: _c, updatedAt: _u, updatedAtIso, ...rest } = docSnap.data();
+        onUpdate({
+          ...rest,
+          updatedAt: typeof updatedAtIso === 'string' ? updatedAtIso : undefined
+        } as HabitSettingsDoc);
+      } else {
+        knownHabitSettingsExists = false;
+        onUpdate(null);
+      }
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.GET, path);
+      } catch (structuredErr) {
+        if (onError) onError(structuredErr as Error);
+      }
+    }
+  );
+};
+
+export const saveHabitSettingsToDb = async (settings: HabitSettingsDoc): Promise<void> => {
+  const ownerId = getRequiredUid();
+  const path = `${HABIT_SETTINGS_COLLECTION}/${ownerId}`;
+  const docRef = doc(db, HABIT_SETTINGS_COLLECTION, ownerId);
+  try {
+    let exists = knownHabitSettingsExists;
+    if (!exists) {
+      const snap = await getDoc(docRef);
+      exists = snap.exists();
+    }
+    if (exists) {
+      await updateDoc(docRef, buildHabitSettingsPayload(settings, ownerId, true));
+    } else {
+      await setDoc(docRef, buildHabitSettingsPayload(settings, ownerId, false));
+    }
+    knownHabitSettingsExists = true;
+  } catch (error) {
+    handleFirestoreError(error, knownHabitSettingsExists ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+};
+

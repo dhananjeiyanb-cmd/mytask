@@ -16,6 +16,7 @@ import {
   PanelRightClose
 } from 'lucide-react';
 import { Task, NotificationItem } from '../types';
+import { PWAInstallButton } from './PWAControls';
 
 interface HeaderAuthUser {
   displayName?: string | null;
@@ -108,6 +109,7 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Right: Clean Utility Icons */}
         <div className="flex items-center gap-1.5 shrink-0">
+          <PWAInstallButton compact />
           {onOpenDailyWorking && (
             <button
               onClick={onOpenDailyWorking}

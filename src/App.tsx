@@ -14,7 +14,16 @@ import {
   AssigneeContact,
   CustomCategoryItem,
   ReminderItem,
-  PersonalSubTab
+  PersonalSubTab,
+  HabitItem,
+  HabitLog,
+  WaterLog,
+  DailyRoutineItem,
+  HabitSettingsDoc,
+  HabitSubTab,
+  ActiveSmartPopup,
+  SnoozedReminderItem,
+  UnifiedNotificationLog
 } from './types';
 import { isLegacyDummyTask } from './data/initialTasks';
 import { 
@@ -52,8 +61,36 @@ import {
   fetchAllRemindersOnce,
   saveReminderToDb,
   batchSaveRemindersToDb,
-  deleteReminderFromDb
+  deleteReminderFromDb,
+  subscribeToHabits,
+  saveHabitToDb,
+  deleteHabitFromDb,
+  subscribeToHabitLogs,
+  saveHabitLogToDb,
+  subscribeToWaterLogs,
+  saveWaterLogToDb,
+  deleteWaterLogFromDb,
+  subscribeToDailyRoutines,
+  saveDailyRoutineToDb,
+  deleteDailyRoutineFromDb,
+  subscribeToHabitSettings,
+  saveHabitSettingsToDb
 } from './lib/firebase';
+import {
+  DEFAULT_HABIT_SETTINGS,
+  calculateWaterScheduleTimes,
+  formatHHMM,
+  getNextWaterReminderTime,
+  getZonedNowParts,
+  isHabitScheduledForDate,
+  isWithinQuietHours,
+  mergeWithDefaultHabitSettings,
+  playNotificationSound
+} from './utils/habitUtils';
+import {
+  showBrowserDesktopNotification,
+  syncScheduleToPushServer
+} from './lib/pushClient';
 import { syncReminderToGoogleCalendar, getCachedAccessToken } from './lib/googleCalendar';
 import {
   checkMysqlStatus,
@@ -91,6 +128,9 @@ import { GoogleCalendarModal } from './components/GoogleCalendarModal';
 import { GoogleTasksModal } from './components/GoogleTasksModal';
 import { AwsMysqlModal } from './components/AwsMysqlModal';
 import { FirebaseAuthGate } from './components/FirebaseAuthGate';
+import { HabitTrackerView } from './components/HabitTrackerView';
+import { SmartReminderPopup } from './components/SmartReminderPopup';
+import { OfflineIndicator } from './components/PWAControls';
 
 const STORAGE_KEY = 'exec_portal_tasks_v2';
 const LEGACY_STORAGE_KEY = 'exec_portal_tasks_v1';
@@ -102,6 +142,11 @@ const CUSTOM_CATEGORIES_STORAGE_KEY = 'exec_portal_custom_categories_v1';
 const PERSONAL_SUBTABS_STORAGE_KEY = 'exec_portal_personal_subtabs_v1';
 const REMINDERS_STORAGE_KEY = 'exec_portal_reminders_v1';
 const PENDING_SYNC_KEY = 'exec_portal_pending_sync_v1';
+const HABITS_STORAGE_KEY = 'exec_portal_habits_v1';
+const HABIT_LOGS_STORAGE_KEY = 'exec_portal_habit_logs_v1';
+const WATER_LOGS_STORAGE_KEY = 'exec_portal_water_logs_v1';
+const DAILY_ROUTINES_STORAGE_KEY = 'exec_portal_daily_routines_v1';
+const HABIT_SETTINGS_STORAGE_KEY = 'exec_portal_habit_settings_v1';
 
 interface PendingSyncQueue {
   tasks: Record<string, Task>;
@@ -228,6 +273,96 @@ export default function App() {
     } catch {}
     return [];
   });
+
+  // 1c. Habit Tracker, Water Reminder, Daily Routine & Smart Notification State
+  const [habits, setHabits] = useState<HabitItem[]>(() => {
+    try {
+      const cached = localStorage.getItem(HABITS_STORAGE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+
+  const [habitLogs, setHabitLogs] = useState<HabitLog[]>(() => {
+    try {
+      const cached = localStorage.getItem(HABIT_LOGS_STORAGE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+
+  const [waterLogs, setWaterLogs] = useState<WaterLog[]>(() => {
+    try {
+      const cached = localStorage.getItem(WATER_LOGS_STORAGE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+
+  const [dailyRoutines, setDailyRoutines] = useState<DailyRoutineItem[]>(() => {
+    try {
+      const cached = localStorage.getItem(DAILY_ROUTINES_STORAGE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+
+  const [habitSettings, setHabitSettings] = useState<HabitSettingsDoc>(() => {
+    try {
+      const cached = localStorage.getItem(HABIT_SETTINGS_STORAGE_KEY);
+      if (cached) {
+        return mergeWithDefaultHabitSettings(JSON.parse(cached));
+      }
+    } catch {}
+    return DEFAULT_HABIT_SETTINGS;
+  });
+
+  const [habitSubTab, setHabitSubTab] = useState<HabitSubTab>('OVERVIEW');
+  const [activeSmartPopup, setActiveSmartPopup] = useState<ActiveSmartPopup | null>(null);
+  const firedOccurrencesRef = useRef<Set<string>>(new Set());
+
+  const habitsRef = useRef<HabitItem[]>(habits);
+  const habitLogsRef = useRef<HabitLog[]>(habitLogs);
+  const waterLogsRef = useRef<WaterLog[]>(waterLogs);
+  const dailyRoutinesRef = useRef<DailyRoutineItem[]>(dailyRoutines);
+  const habitSettingsRef = useRef<HabitSettingsDoc>(habitSettings);
+
+  useEffect(() => {
+    habitsRef.current = habits;
+    try { localStorage.setItem(HABITS_STORAGE_KEY, JSON.stringify(habits)); } catch {}
+  }, [habits]);
+
+  useEffect(() => {
+    habitLogsRef.current = habitLogs;
+    try { localStorage.setItem(HABIT_LOGS_STORAGE_KEY, JSON.stringify(habitLogs)); } catch {}
+  }, [habitLogs]);
+
+  useEffect(() => {
+    waterLogsRef.current = waterLogs;
+    try { localStorage.setItem(WATER_LOGS_STORAGE_KEY, JSON.stringify(waterLogs)); } catch {}
+  }, [waterLogs]);
+
+  useEffect(() => {
+    dailyRoutinesRef.current = dailyRoutines;
+    try { localStorage.setItem(DAILY_ROUTINES_STORAGE_KEY, JSON.stringify(dailyRoutines)); } catch {}
+  }, [dailyRoutines]);
+
+  useEffect(() => {
+    habitSettingsRef.current = habitSettings;
+    try { localStorage.setItem(HABIT_SETTINGS_STORAGE_KEY, JSON.stringify(habitSettings)); } catch {}
+  }, [habitSettings]);
 
   const meetingsRef = useRef<MeetingNote[]>(meetings);
   const remindersRef = useRef<ReminderItem[]>(reminders);
@@ -717,6 +852,11 @@ export default function App() {
     let unsubReminders: (() => void) | undefined;
     let unsubTemplate: (() => void) | undefined;
     let unsubPrefs: (() => void) | undefined;
+    let unsubHabits: (() => void) | undefined;
+    let unsubHabitLogs: (() => void) | undefined;
+    let unsubWaterLogs: (() => void) | undefined;
+    let unsubDailyRoutines: (() => void) | undefined;
+    let unsubHabitSettings: (() => void) | undefined;
 
     void syncLocalDataToFirebaseOnce().finally(() => {
       if (cancelled) return;
@@ -823,6 +963,40 @@ export default function App() {
         },
         (err) => console.error('Firestore app prefs subscription error:', err)
       );
+
+      unsubHabits = subscribeToHabits(
+        uid,
+        (fetchedHabits) => setHabits(fetchedHabits || []),
+        (err) => console.error('Firestore habits subscription error:', err)
+      );
+
+      unsubHabitLogs = subscribeToHabitLogs(
+        uid,
+        (fetchedLogs) => setHabitLogs(fetchedLogs || []),
+        (err) => console.error('Firestore habit logs subscription error:', err)
+      );
+
+      unsubWaterLogs = subscribeToWaterLogs(
+        uid,
+        (fetchedWater) => setWaterLogs(fetchedWater || []),
+        (err) => console.error('Firestore water logs subscription error:', err)
+      );
+
+      unsubDailyRoutines = subscribeToDailyRoutines(
+        uid,
+        (fetchedRoutines) => setDailyRoutines(fetchedRoutines || []),
+        (err) => console.error('Firestore daily routines subscription error:', err)
+      );
+
+      unsubHabitSettings = subscribeToHabitSettings(
+        uid,
+        (fetchedSettings) => {
+          if (fetchedSettings) {
+            setHabitSettings(mergeWithDefaultHabitSettings(fetchedSettings));
+          }
+        },
+        (err) => console.error('Firestore habit settings subscription error:', err)
+      );
     });
 
     return () => {
@@ -832,6 +1006,11 @@ export default function App() {
       unsubReminders?.();
       unsubTemplate?.();
       unsubPrefs?.();
+      unsubHabits?.();
+      unsubHabitLogs?.();
+      unsubWaterLogs?.();
+      unsubDailyRoutines?.();
+      unsubHabitSettings?.();
     };
   }, [isAuthReady, authUser]);
 
@@ -2511,9 +2690,635 @@ export default function App() {
     }
   };
 
+  // =========================================================================
+  // Habit Tracker, Water Reminder, Daily Routine & Smart Reminder Engine
+  // =========================================================================
+  const persistHabitSettingsState = (next: HabitSettingsDoc) => {
+    setHabitSettings(next);
+    if (authUserRef.current) {
+      void saveHabitSettingsToDb(next).catch((err) =>
+        console.error('Error saving habit settings:', err)
+      );
+    }
+  };
+
+  const appendNotificationLog = (
+    entry: Omit<UnifiedNotificationLog, 'id' | 'deliveredAtIso' | 'isRead'>,
+    overrideSettings?: HabitSettingsDoc
+  ) => {
+    const base = overrideSettings || habitSettingsRef.current;
+    const newItem: UnifiedNotificationLog = {
+      ...entry,
+      id: `NLOG_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      deliveredAtIso: new Date().toISOString(),
+      isRead: false
+    };
+    const next: HabitSettingsDoc = {
+      ...base,
+      notificationLogs: [newItem, ...base.notificationLogs].slice(0, 200)
+    };
+    persistHabitSettingsState(next);
+  };
+
+  const handleSaveHabit = async (habit: HabitItem) => {
+    setHabits((prev) => {
+      const exists = prev.some((h) => h.id === habit.id);
+      return exists ? prev.map((h) => (h.id === habit.id ? habit : h)) : [habit, ...prev];
+    });
+    if (authUserRef.current) {
+      try {
+        await saveHabitToDb(habit);
+        showToast(`Habit "${habit.name}" saved.`, 'success');
+      } catch (err) {
+        console.error('Error saving habit:', err);
+      }
+    }
+  };
+
+  const handleDeleteHabit = async (habitId: string) => {
+    setHabits((prev) => prev.filter((h) => h.id !== habitId));
+    if (authUserRef.current) {
+      try {
+        await deleteHabitFromDb(habitId);
+        showToast('Habit deleted.', 'info');
+      } catch (err) {
+        console.error('Error deleting habit:', err);
+      }
+    }
+  };
+
+  const handleCompleteHabit = async (habit: HabitItem, notes?: string) => {
+    const nowParts = getZonedNowParts(
+      habitSettingsRef.current.notifications.timezone,
+      habitSettingsRef.current.notifications.clockFormat
+    );
+    const logId = `HLOG_${habit.id}_${nowParts.dateStr}`;
+    const existing = habitLogsRef.current.find((l) => l.id === logId);
+    const nextLog: HabitLog = {
+      id: logId,
+      habitId: habit.id,
+      date: nowParts.dateStr,
+      status: 'COMPLETED',
+      completedCount: (existing?.completedCount || 0) + 1,
+      completedAtIso: new Date().toISOString(),
+      notes: notes !== undefined ? notes : existing?.notes || ''
+    };
+    setHabitLogs((prev) => {
+      const exists = prev.some((l) => l.id === logId);
+      return exists ? prev.map((l) => (l.id === logId ? nextLog : l)) : [nextLog, ...prev];
+    });
+    if (authUserRef.current) {
+      await saveHabitLogToDb(nextLog).catch((err) => console.error('Error saving habit log:', err));
+    }
+    showToast(`Completed "${habit.name}" for today!`, 'success');
+  };
+
+  const handleSkipHabitToday = async (habit: HabitItem, notes?: string) => {
+    const nowParts = getZonedNowParts(
+      habitSettingsRef.current.notifications.timezone,
+      habitSettingsRef.current.notifications.clockFormat
+    );
+    const logId = `HLOG_${habit.id}_${nowParts.dateStr}`;
+    const nextLog: HabitLog = {
+      id: logId,
+      habitId: habit.id,
+      date: nowParts.dateStr,
+      status: 'SKIPPED',
+      completedCount: 0,
+      completedAtIso: new Date().toISOString(),
+      notes: notes || ''
+    };
+    setHabitLogs((prev) => {
+      const exists = prev.some((l) => l.id === logId);
+      return exists ? prev.map((l) => (l.id === logId ? nextLog : l)) : [nextLog, ...prev];
+    });
+    if (authUserRef.current) {
+      await saveHabitLogToDb(nextLog).catch((err) => console.error('Error saving skipped habit:', err));
+    }
+    showToast(`Skipped "${habit.name}" for today.`, 'info');
+  };
+
+  const handleSnoozeHabit = (habit: HabitItem, minutes: number) => {
+    const triggerAtIso = new Date(Date.now() + minutes * 60_000).toISOString();
+    const snoozeItem: SnoozedReminderItem = {
+      id: `SNZ_${Date.now()}`,
+      occurrenceId: `habit-snz-${habit.id}-${Date.now()}`,
+      category: 'HABIT',
+      sourceId: habit.id,
+      title: habit.name,
+      message: `Snoozed habit reminder (${minutes} min).`,
+      triggerAtIso,
+      snoozeMinutes: minutes,
+      createdAtIso: new Date().toISOString()
+    };
+    const nextSettings: HabitSettingsDoc = {
+      ...habitSettingsRef.current,
+      snoozedReminders: [snoozeItem, ...habitSettingsRef.current.snoozedReminders].slice(0, 100)
+    };
+    appendNotificationLog(
+      {
+        occurrenceId: snoozeItem.occurrenceId,
+        category: 'HABIT',
+        sourceId: habit.id,
+        title: habit.name,
+        message: `Snoozed for ${minutes} minutes.`,
+        status: 'SNOOZED',
+        actionTaken: `Snoozed ${minutes}m`
+      },
+      nextSettings
+    );
+    showToast(`Snoozed "${habit.name}" for ${minutes} minutes.`, 'info');
+  };
+
+  const handleLogWater = async (amountMl: number, note?: string) => {
+    const nowParts = getZonedNowParts(
+      habitSettingsRef.current.notifications.timezone,
+      habitSettingsRef.current.notifications.clockFormat
+    );
+    const newLog: WaterLog = {
+      id: `WLOG_${Date.now()}`,
+      date: nowParts.dateStr,
+      time: nowParts.hhmm,
+      amountMl: Math.max(10, Math.min(5000, Math.round(amountMl))),
+      note: note || '',
+      createdAtIso: new Date().toISOString()
+    };
+    setWaterLogs((prev) => [newLog, ...prev]);
+    if (authUserRef.current) {
+      await saveWaterLogToDb(newLog).catch((err) => console.error('Error saving water log:', err));
+    }
+    const todayTotal =
+      waterLogsRef.current
+        .filter((w) => w.date === nowParts.dateStr)
+        .reduce((sum, w) => sum + w.amountMl, 0) + newLog.amountMl;
+    showToast(
+      `Logged +${newLog.amountMl} ml water (${todayTotal.toLocaleString()} / ${habitSettingsRef.current.water.dailyTargetMl.toLocaleString()} ml).`,
+      'success'
+    );
+  };
+
+  const handleUpdateWaterLog = async (log: WaterLog) => {
+    setWaterLogs((prev) => prev.map((w) => (w.id === log.id ? log : w)));
+    if (authUserRef.current) {
+      await saveWaterLogToDb(log).catch((err) => console.error('Error updating water log:', err));
+    }
+  };
+
+  const handleDeleteWaterLog = async (logId: string) => {
+    setWaterLogs((prev) => prev.filter((w) => w.id !== logId));
+    if (authUserRef.current) {
+      await deleteWaterLogFromDb(logId).catch((err) => console.error('Error deleting water log:', err));
+    }
+  };
+
+  const handleSaveRoutine = async (routine: DailyRoutineItem) => {
+    setDailyRoutines((prev) => {
+      const exists = prev.some((r) => r.id === routine.id);
+      const next = exists
+        ? prev.map((r) => (r.id === routine.id ? routine : r))
+        : [...prev, routine];
+      return next.sort((a, b) => a.time.localeCompare(b.time));
+    });
+    if (authUserRef.current) {
+      await saveDailyRoutineToDb(routine).catch((err) => console.error('Error saving routine:', err));
+    }
+  };
+
+  const handleDeleteRoutine = async (routineId: string) => {
+    setDailyRoutines((prev) => prev.filter((r) => r.id !== routineId));
+    if (authUserRef.current) {
+      await deleteDailyRoutineFromDb(routineId).catch((err) => console.error('Error deleting routine:', err));
+    }
+  };
+
+  const handleToggleRoutineCompleteToday = async (routine: DailyRoutineItem) => {
+    const todayStr = getZonedNowParts(
+      habitSettingsRef.current.notifications.timezone,
+      habitSettingsRef.current.notifications.clockFormat
+    ).dateStr;
+    const has = routine.completedDates.includes(todayStr);
+    const updated: DailyRoutineItem = {
+      ...routine,
+      completedDates: has
+        ? routine.completedDates.filter((d) => d !== todayStr)
+        : [...routine.completedDates, todayStr].slice(-400),
+      updatedAt: new Date().toISOString()
+    };
+    await handleSaveRoutine(updated);
+  };
+
+  const handleBulkAddRoutines = async (items: DailyRoutineItem[]) => {
+    setDailyRoutines((prev) => [...prev, ...items].sort((a, b) => a.time.localeCompare(b.time)));
+    if (authUserRef.current) {
+      for (const item of items) {
+        await saveDailyRoutineToDb(item).catch(() => {});
+      }
+    }
+    showToast(`Added ${items.length} customizable daily routine slots.`, 'success');
+  };
+
+  const triggerTestWaterPopup = () => {
+    const s = habitSettingsRef.current;
+    const nowParts = getZonedNowParts(s.notifications.timezone, s.notifications.clockFormat);
+    const todayWater = waterLogsRef.current
+      .filter((w) => w.date === nowParts.dateStr)
+      .reduce((sum, w) => sum + w.amountMl, 0);
+    const nextInfo = getNextWaterReminderTime(s.water, todayWater, nowParts);
+
+    if (s.notifications.soundEnabled && s.water.soundEnabled) {
+      playNotificationSound(s.notifications.soundVolume, 'WATER');
+    }
+    setActiveSmartPopup({
+      occurrenceId: `test-water-${Date.now()}`,
+      category: 'WATER',
+      sourceId: 'water-timer',
+      title: 'TIME TO DRINK WATER!',
+      message: 'Take a short hydration break and drink a glass of water.',
+      scheduledTime: formatHHMM(nowParts.hhmm, s.notifications.clockFormat),
+      nextReminderTime: nextInfo.nextTimeHHMM
+        ? formatHHMM(nextInfo.nextTimeHHMM, s.notifications.clockFormat)
+        : undefined,
+      waterConsumedMl: todayWater,
+      waterTargetMl: s.water.dailyTargetMl
+    });
+  };
+
+  const syncPushScheduleToServer = () => {
+    const s = habitSettingsRef.current;
+    if (!authUserRef.current || !s.notifications.backgroundPushEnabled) return;
+    const nowParts = getZonedNowParts(s.notifications.timezone, s.notifications.clockFormat);
+    const todayWater = waterLogsRef.current
+      .filter((w) => w.date === nowParts.dateStr)
+      .reduce((sum, w) => sum + w.amountMl, 0);
+    const completedHabitIds = new Set(
+      habitLogsRef.current
+        .filter((l) => l.date === nowParts.dateStr && l.status === 'COMPLETED')
+        .map((l) => l.habitId)
+    );
+
+    void syncScheduleToPushServer({
+      timezone: s.notifications.timezone,
+      quietHoursEnabled: s.notifications.quietHoursEnabled,
+      quietHoursStart: s.notifications.quietHoursStart,
+      quietHoursEnd: s.notifications.quietHoursEnd,
+      water: {
+        enabled: s.water.enabled,
+        startTime: s.water.startTime,
+        endTime: s.water.endTime,
+        intervalMinutes: s.water.intervalMinutes,
+        activeDays: s.water.activeDays,
+        dailyTargetMl: s.water.dailyTargetMl,
+        todayConsumedMl: todayWater,
+        autoPauseWhenGoalReached: s.water.autoPauseWhenGoalReached
+      },
+      habits: habitsRef.current
+        .filter((h) => h.status === 'ACTIVE' && h.reminderEnabled && h.reminderTime)
+        .map((h) => ({
+          id: h.id,
+          name: h.name,
+          reminderTime: h.reminderTime,
+          specificDays: h.specificDays,
+          completedToday: completedHabitIds.has(h.id)
+        })),
+      routines: dailyRoutinesRef.current
+        .filter((r) => r.isActive && r.reminderEnabled)
+        .map((r) => ({
+          id: r.id,
+          title: r.title,
+          time: r.time,
+          repeatDays: r.repeatDays,
+          completedToday: r.completedDates.includes(nowParts.dateStr)
+        })),
+      snoozed: s.snoozedReminders
+    });
+  };
+
+  // Sync updated schedule to backend Web Push scheduler whenever state changes
+  useEffect(() => {
+    if (!authUser || !habitSettings.notifications.backgroundPushEnabled) return;
+    const t = window.setTimeout(() => syncPushScheduleToServer(), 1200);
+    return () => window.clearTimeout(t);
+  }, [authUser, habits, habitLogs, waterLogs, dailyRoutines, habitSettings]);
+
+  // Listen for Service Worker notification click messages & URL query deep-links
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('view') === 'HABIT_TRACKER') {
+        setCurrentView('HABIT_TRACKER');
+        const tab = params.get('tab') as HabitSubTab | null;
+        if (tab) setHabitSubTab(tab);
+      }
+    } catch {}
+
+    const onSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'HABIT_NOTIFICATION_CLICK') {
+        setCurrentView('HABIT_TRACKER');
+        const cat = event.data?.payload?.category;
+        setHabitSubTab(cat === 'WATER' ? 'WATER' : 'HABITS');
+      }
+    };
+    navigator.serviceWorker?.addEventListener?.('message', onSwMessage);
+    return () => {
+      navigator.serviceWorker?.removeEventListener?.('message', onSwMessage);
+    };
+  }, []);
+
+  // Unified Client-Side Smart Reminder Engine (Level 1 In-App + Level 2 Desktop)
+  useEffect(() => {
+    const checkDueReminders = () => {
+      const s = habitSettingsRef.current;
+      const nowParts = getZonedNowParts(s.notifications.timezone, s.notifications.clockFormat);
+      if (
+        isWithinQuietHours(
+          nowParts.totalMinutes,
+          s.notifications.quietHoursEnabled,
+          s.notifications.quietHoursStart,
+          s.notifications.quietHoursEnd
+        )
+      ) {
+        return;
+      }
+
+      const fireAlert = (popup: ActiveSmartPopup, desktopBody: string, targetTab: HabitSubTab) => {
+        if (firedOccurrencesRef.current.has(popup.occurrenceId)) return;
+        firedOccurrencesRef.current.add(popup.occurrenceId);
+
+        if (s.notifications.soundEnabled) {
+          playNotificationSound(
+            s.notifications.soundVolume,
+            popup.category === 'WATER' ? 'WATER' : 'HABIT'
+          );
+        }
+        if (s.notifications.inAppPopupEnabled) {
+          setActiveSmartPopup(popup);
+        }
+        if (s.notifications.desktopNotificationEnabled) {
+          showBrowserDesktopNotification({
+            title: popup.title,
+            body: desktopBody,
+            tag: popup.occurrenceId,
+            onClick: () => {
+              setCurrentView('HABIT_TRACKER');
+              setHabitSubTab(targetTab);
+            }
+          });
+        }
+        appendNotificationLog({
+          occurrenceId: popup.occurrenceId,
+          category: popup.category,
+          sourceId: popup.sourceId,
+          title: popup.title,
+          message: popup.message,
+          scheduledTime: popup.scheduledTime,
+          status: 'DELIVERED'
+        });
+      };
+
+      // 1. Check Due Snoozed Reminders
+      const nowMs = Date.now();
+      const dueSnoozes = s.snoozedReminders.filter((snz) => {
+        const t = Date.parse(snz.triggerAtIso);
+        return Number.isFinite(t) && t <= nowMs;
+      });
+      if (dueSnoozes.length > 0) {
+        const remaining = s.snoozedReminders.filter((snz) => !dueSnoozes.some((d) => d.id === snz.id));
+        persistHabitSettingsState({ ...s, snoozedReminders: remaining });
+        const snz = dueSnoozes[0];
+        const todayWater = waterLogsRef.current
+          .filter((w) => w.date === nowParts.dateStr)
+          .reduce((sum, w) => sum + w.amountMl, 0);
+        fireAlert(
+          {
+            occurrenceId: `snz-${snz.id}`,
+            category: snz.category,
+            sourceId: snz.sourceId,
+            title: snz.title,
+            message: snz.message,
+            scheduledTime: formatHHMM(nowParts.hhmm, s.notifications.clockFormat),
+            waterConsumedMl: snz.category === 'WATER' ? todayWater : undefined,
+            waterTargetMl: snz.category === 'WATER' ? s.water.dailyTargetMl : undefined
+          },
+          snz.message,
+          snz.category === 'WATER' ? 'WATER' : 'HABITS'
+        );
+        return;
+      }
+
+      // 2. Check Smart Water Timer Slots
+      if (s.water.enabled && s.water.activeDays.includes(nowParts.dayOfWeek)) {
+        const todayWater = waterLogsRef.current
+          .filter((w) => w.date === nowParts.dateStr)
+          .reduce((sum, w) => sum + w.amountMl, 0);
+        const goalPaused = s.water.autoPauseWhenGoalReached && todayWater >= s.water.dailyTargetMl;
+        if (!goalPaused) {
+          const slots = calculateWaterScheduleTimes(
+            s.water.startTime,
+            s.water.endTime,
+            s.water.intervalMinutes
+          );
+          if (slots.includes(nowParts.hhmm)) {
+            const occId = `water-${nowParts.dateStr}-${nowParts.hhmm}`;
+            const nextInfo = getNextWaterReminderTime(s.water, todayWater, nowParts);
+            fireAlert(
+              {
+                occurrenceId: occId,
+                category: 'WATER',
+                sourceId: 'water-timer',
+                title: 'TIME TO DRINK WATER!',
+                message: 'Take a short break and drink water to stay hydrated.',
+                scheduledTime: formatHHMM(nowParts.hhmm, s.notifications.clockFormat),
+                nextReminderTime: nextInfo.nextTimeHHMM
+                  ? formatHHMM(nextInfo.nextTimeHHMM, s.notifications.clockFormat)
+                  : undefined,
+                waterConsumedMl: todayWater,
+                waterTargetMl: s.water.dailyTargetMl
+              },
+              `Daily Progress: ${todayWater} / ${s.water.dailyTargetMl} ml`,
+              'WATER'
+            );
+            return;
+          }
+        }
+      }
+
+      // 3. Check Habit Reminders
+      for (const habit of habitsRef.current) {
+        if (habit.status !== 'ACTIVE' || !habit.reminderEnabled) continue;
+        if (!isHabitScheduledForDate(habit, nowParts.dateStr)) continue;
+        const alreadyDone = habitLogsRef.current.some(
+          (l) => l.habitId === habit.id && l.date === nowParts.dateStr && l.status === 'COMPLETED'
+        );
+        if (alreadyDone) continue;
+
+        let dueNow = habit.reminderTime === nowParts.hhmm;
+        if (!dueNow && habit.reminderIntervalMinutes && habit.startTime && habit.endTime) {
+          const intervalSlots = calculateWaterScheduleTimes(
+            habit.startTime,
+            habit.endTime,
+            habit.reminderIntervalMinutes
+          );
+          dueNow = intervalSlots.includes(nowParts.hhmm);
+        }
+
+        if (dueNow) {
+          const occId = `habit-${habit.id}-${nowParts.dateStr}-${nowParts.hhmm}`;
+          fireAlert(
+            {
+              occurrenceId: occId,
+              category: 'HABIT',
+              sourceId: habit.id,
+              title: habit.name,
+              message: habit.description || `Scheduled ${habit.category} habit reminder.`,
+              scheduledTime: formatHHMM(nowParts.hhmm, s.notifications.clockFormat)
+            },
+            `Time for your ${habit.category} habit: ${habit.name}`,
+            'HABITS'
+          );
+          return;
+        }
+      }
+
+      // 4. Check Daily Routine Reminders
+      for (const routine of dailyRoutinesRef.current) {
+        if (!routine.isActive || !routine.reminderEnabled) continue;
+        if (!routine.repeatDays.includes(nowParts.dayOfWeek)) continue;
+        if (routine.completedDates.includes(nowParts.dateStr)) continue;
+        if (routine.time === nowParts.hhmm) {
+          const occId = `routine-${routine.id}-${nowParts.dateStr}-${nowParts.hhmm}`;
+          fireAlert(
+            {
+              occurrenceId: occId,
+              category: 'HABIT',
+              sourceId: routine.id,
+              title: `Routine: ${routine.title}`,
+              message: routine.notes || `Scheduled in your Daily Routine (${routine.category}).`,
+              scheduledTime: formatHHMM(nowParts.hhmm, s.notifications.clockFormat)
+            },
+            `Daily Routine at ${formatHHMM(routine.time, s.notifications.clockFormat)}: ${routine.title}`,
+            'ROUTINE'
+          );
+          return;
+        }
+      }
+    };
+
+    const intervalId = window.setInterval(checkDueReminders, 15_000);
+    return () => window.clearInterval(intervalId);
+  }, []);
+
+  const handlePopupComplete = () => {
+    if (!activeSmartPopup) return;
+    if (activeSmartPopup.category === 'WATER') {
+      void handleLogWater(habitSettingsRef.current.water.glassSizeMl, 'From reminder');
+    } else {
+      const habit = habitsRef.current.find((h) => h.id === activeSmartPopup.sourceId);
+      if (habit) {
+        void handleCompleteHabit(habit);
+      } else {
+        const routine = dailyRoutinesRef.current.find((r) => r.id === activeSmartPopup.sourceId);
+        if (routine) void handleToggleRoutineCompleteToday(routine);
+      }
+    }
+    appendNotificationLog({
+      occurrenceId: `${activeSmartPopup.occurrenceId}-done`,
+      category: activeSmartPopup.category,
+      sourceId: activeSmartPopup.sourceId,
+      title: activeSmartPopup.title,
+      message: 'Marked completed from smart popup.',
+      status: 'COMPLETED',
+      actionTaken: 'Completed'
+    });
+    setActiveSmartPopup(null);
+  };
+
+  const handlePopupSnooze = (minutes: number) => {
+    if (!activeSmartPopup) return;
+    const snoozeItem: SnoozedReminderItem = {
+      id: `SNZ_${Date.now()}`,
+      occurrenceId: `${activeSmartPopup.occurrenceId}-snz-${minutes}`,
+      category: activeSmartPopup.category,
+      sourceId: activeSmartPopup.sourceId,
+      title: activeSmartPopup.title,
+      message: activeSmartPopup.message,
+      triggerAtIso: new Date(Date.now() + minutes * 60_000).toISOString(),
+      snoozeMinutes: minutes,
+      createdAtIso: new Date().toISOString()
+    };
+    const nextSettings: HabitSettingsDoc = {
+      ...habitSettingsRef.current,
+      snoozedReminders: [snoozeItem, ...habitSettingsRef.current.snoozedReminders].slice(0, 100)
+    };
+    appendNotificationLog(
+      {
+        occurrenceId: snoozeItem.occurrenceId,
+        category: activeSmartPopup.category,
+        sourceId: activeSmartPopup.sourceId,
+        title: activeSmartPopup.title,
+        message: `Snoozed for ${minutes} minutes.`,
+        status: 'SNOOZED',
+        actionTaken: `Snoozed ${minutes}m`
+      },
+      nextSettings
+    );
+    showToast(`Snoozed "${activeSmartPopup.title}" for ${minutes} minutes.`, 'info');
+    setActiveSmartPopup(null);
+  };
+
+  const handlePopupSkip = () => {
+    if (!activeSmartPopup) return;
+    const habit = habitsRef.current.find((h) => h.id === activeSmartPopup.sourceId);
+    if (habit) void handleSkipHabitToday(habit);
+    appendNotificationLog({
+      occurrenceId: `${activeSmartPopup.occurrenceId}-skip`,
+      category: activeSmartPopup.category,
+      sourceId: activeSmartPopup.sourceId,
+      title: activeSmartPopup.title,
+      message: 'Skipped for today.',
+      status: 'SKIPPED',
+      actionTaken: 'Skipped Today'
+    });
+    setActiveSmartPopup(null);
+  };
+
   // Render main content area based on currentView
   const renderMainContent = () => {
     switch (currentView) {
+      case 'HABIT_TRACKER':
+        return (
+          <HabitTrackerView
+            activeSubTab={habitSubTab}
+            onChangeSubTab={setHabitSubTab}
+            tasks={tasks}
+            reminders={reminders}
+            habits={habits}
+            habitLogs={habitLogs}
+            waterLogs={waterLogs}
+            routines={dailyRoutines}
+            settings={habitSettings}
+            userName={authUser?.displayName || authUser?.email?.split('@')[0] || 'User'}
+            isDarkMode={isDarkMode}
+            onToggleDarkMode={handleToggleDarkMode}
+            onSaveHabit={handleSaveHabit}
+            onDeleteHabit={handleDeleteHabit}
+            onCompleteHabit={handleCompleteHabit}
+            onSkipHabitToday={handleSkipHabitToday}
+            onSnoozeHabit={handleSnoozeHabit}
+            onLogWater={handleLogWater}
+            onUpdateWaterLog={handleUpdateWaterLog}
+            onDeleteWaterLog={handleDeleteWaterLog}
+            onSaveRoutine={handleSaveRoutine}
+            onDeleteRoutine={handleDeleteRoutine}
+            onToggleRoutineCompleteToday={handleToggleRoutineCompleteToday}
+            onBulkAddRoutines={handleBulkAddRoutines}
+            onUpdateSettings={persistHabitSettingsState}
+            onTriggerTestWaterPopup={triggerTestWaterPopup}
+            onSyncScheduleNow={syncPushScheduleToServer}
+            onQuickAddTask={() => handleQuickAdd()}
+            onQuickAddReminder={() => handleNavigateToView('REMINDERS')}
+          />
+        );
+
       case 'DASHBOARD':
         return (
           <DashboardView
@@ -2617,6 +3422,11 @@ export default function App() {
         return (
           <CalendarView
             tasks={tasks}
+            habits={habits}
+            habitLogs={habitLogs}
+            waterLogs={waterLogs}
+            waterTargetMl={habitSettings.water.dailyTargetMl}
+            onOpenHabitTracker={() => handleNavigateToView('HABIT_TRACKER')}
             onSelectTask={handleSelectTask}
             onUpdateStatus={handleUpdateStatus}
             onQuickAddForDate={(dateStr) => handleQuickAdd(undefined, dateStr)}
@@ -2757,6 +3567,7 @@ export default function App() {
         tasks={tasks}
         meetingsCount={meetings.length}
         remindersCount={reminders.filter(r => !r.isCompleted).length}
+        habitsCount={habits.filter(h => h.status === 'ACTIVE').length}
         activeTimer={activeTimer}
         onQuickAdd={handleQuickAdd}
         onOpenGoogleCalendar={() => setIsGoogleCalendarOpen(true)}
@@ -2988,6 +3799,33 @@ export default function App() {
         tasks={tasks}
         onImportTask={handleSaveTask}
       />
+
+      {/* Level 1 Smart In-App Reminder Popup (Water, Habits, Daily Routine) */}
+      <SmartReminderPopup
+        popup={activeSmartPopup}
+        onLogWaterAndClose={(ml) => {
+          void handleLogWater(ml, 'From smart popup');
+          if (activeSmartPopup) {
+            appendNotificationLog({
+              occurrenceId: `${activeSmartPopup.occurrenceId}-logged-${ml}`,
+              category: 'WATER',
+              sourceId: 'water-timer',
+              title: activeSmartPopup.title,
+              message: `Logged +${ml} ml water.`,
+              status: 'COMPLETED',
+              actionTaken: `+${ml} ml`
+            });
+          }
+          setActiveSmartPopup(null);
+        }}
+        onComplete={handlePopupComplete}
+        onSnooze={handlePopupSnooze}
+        onSkipToday={handlePopupSkip}
+        onDismiss={() => setActiveSmartPopup(null)}
+      />
+
+      {/* PWA Offline & Sync Status Indicator */}
+      <OfflineIndicator />
 
     </div>
   );

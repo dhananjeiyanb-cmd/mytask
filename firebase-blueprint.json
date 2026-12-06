@@ -588,6 +588,113 @@
         }
       },
       "required": ["id", "ownerId", "type", "title", "date", "recurrence", "createdAt", "updatedAt"]
+    },
+    "Habit": {
+      "title": "Habit",
+      "description": "User-owned habit definition with schedule, category, and reminder configuration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "icon": { "type": "string", "maxLength": 64 },
+        "color": { "type": "string", "maxLength": 32 },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "targetFrequency": { "type": "number" },
+        "scheduleType": { "type": "string", "enum": ["DAILY", "WEEKLY", "CUSTOM"] },
+        "specificDays": { "type": "array", "description": "Day indexes 0-6 (max 7)." },
+        "reminderEnabled": { "type": "boolean" },
+        "reminderTime": { "type": "string", "maxLength": 16 },
+        "reminderIntervalMinutes": { "type": "number" },
+        "startTime": { "type": "string", "maxLength": 16 },
+        "endTime": { "type": "string", "maxLength": 16 },
+        "goalDurationDays": { "type": "number" },
+        "status": { "type": "string", "enum": ["ACTIVE", "PAUSED", "ARCHIVED"] },
+        "soundEnabled": { "type": "boolean" },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "updatedAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "category", "startDate", "targetFrequency", "scheduleType", "specificDays", "reminderEnabled", "status", "createdAt", "updatedAt"]
+    },
+    "HabitLog": {
+      "title": "HabitLog",
+      "description": "Daily completion, skip, or miss log entry for a user habit.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "habitId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "status": { "type": "string", "enum": ["COMPLETED", "SKIPPED", "MISSED"] },
+        "completedCount": { "type": "number" },
+        "completedAtIso": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "updatedAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "habitId", "date", "status", "completedCount", "createdAt", "updatedAt"]
+    },
+    "WaterLog": {
+      "title": "WaterLog",
+      "description": "Timestamped water consumption record in milliliters owned by a user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "time": { "type": "string", "maxLength": 16 },
+        "amountMl": { "type": "number" },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "date", "time", "amountMl", "createdAt", "updatedAt"]
+    },
+    "DailyRoutine": {
+      "title": "DailyRoutine",
+      "description": "User-scheduled daily routine activity with time slot, repeat days, reminder toggle, and completion dates.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "time": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "endTime": { "type": "string", "maxLength": 16 },
+        "category": { "type": "string", "maxLength": 80 },
+        "repeatDays": { "type": "array", "description": "Day indexes 0-6 (max 7)." },
+        "reminderEnabled": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "linkedHabitId": { "type": "string", "maxLength": 128 },
+        "completedDates": { "type": "array", "description": "Bounded list of YYYY-MM-DD completion dates (max 400)." },
+        "isActive": { "type": "boolean" },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "updatedAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "time", "category", "repeatDays", "reminderEnabled", "completedDates", "isActive", "createdAt", "updatedAt"]
+    },
+    "HabitSettings": {
+      "title": "HabitSettings",
+      "description": "Per-user water reminder configuration, smart notification preferences, snoozed occurrences, and notification delivery log.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "water": { "type": "object" },
+        "notifications": { "type": "object" },
+        "snoozedReminders": { "type": "array", "description": "Bounded list of snoozed reminder occurrences (max 100)." },
+        "notificationLogs": { "type": "array", "description": "Bounded list of unified notification log items (max 200)." },
+        "updatedAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "water", "notifications", "snoozedReminders", "notificationLogs", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -614,6 +721,26 @@
     "/reminders/{reminderId}": {
       "schema": { "$ref": "#/entities/Reminder" },
       "description": "Owner-isolated birthday reminders and custom reminders with Google Calendar sync metadata."
+    },
+    "/habits/{habitId}": {
+      "schema": { "$ref": "#/entities/Habit" },
+      "description": "Owner-isolated habit definitions with schedules, categories, and reminder settings."
+    },
+    "/habitLogs/{logId}": {
+      "schema": { "$ref": "#/entities/HabitLog" },
+      "description": "Owner-isolated daily habit completion, skip, and note logs."
+    },
+    "/waterLogs/{logId}": {
+      "schema": { "$ref": "#/entities/WaterLog" },
+      "description": "Owner-isolated water intake logs in milliliters."
+    },
+    "/dailyRoutines/{routineId}": {
+      "schema": { "$ref": "#/entities/DailyRoutine" },
+      "description": "Owner-isolated chronological daily routine activities and completion dates."
+    },
+    "/habitSettings/{userId}": {
+      "schema": { "$ref": "#/entities/HabitSettings" },
+      "description": "Owner-isolated water target, smart notification preferences, snooze queue, and notification logs keyed by UID."
     }
   }
 }

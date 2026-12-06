@@ -287,6 +287,154 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidDayList(days) {
+      return days is list &&
+        days.size() <= 7 &&
+        (days.size() == 0 || (days[0] is int && days[0] >= 0 && days[0] <= 6));
+    }
+
+    function isValidHabit(data, habitId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'category', 'startDate', 'targetFrequency',
+          'scheduleType', 'specificDays', 'reminderEnabled', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'description', 'category', 'icon', 'color',
+          'startDate', 'targetFrequency', 'scheduleType', 'specificDays',
+          'reminderEnabled', 'reminderTime', 'reminderIntervalMinutes',
+          'startTime', 'endTime', 'goalDurationDays', 'status', 'soundEnabled',
+          'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == habitId &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+        isOptionalString(data, 'description', 2000) &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+        isOptionalString(data, 'icon', 64) &&
+        isOptionalString(data, 'color', 32) &&
+        data.startDate is string && data.startDate.size() >= 4 && data.startDate.size() <= 32 &&
+        (data.targetFrequency is int || data.targetFrequency is float) &&
+        data.targetFrequency >= 1 && data.targetFrequency <= 100 &&
+        data.scheduleType in ['DAILY', 'WEEKLY', 'CUSTOM'] &&
+        isValidDayList(data.specificDays) &&
+        data.reminderEnabled is bool &&
+        isOptionalString(data, 'reminderTime', 16) &&
+        isOptionalNumber(data, 'reminderIntervalMinutes') &&
+        isOptionalString(data, 'startTime', 16) &&
+        isOptionalString(data, 'endTime', 16) &&
+        isOptionalNumber(data, 'goalDurationDays') &&
+        data.status in ['ACTIVE', 'PAUSED', 'ARCHIVED'] &&
+        isOptionalBool(data, 'soundEnabled') &&
+        isOptionalString(data, 'createdAtIso', 64) &&
+        isOptionalString(data, 'updatedAtIso', 64) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHabitLog(data, logId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'habitId', 'date', 'status', 'completedCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'habitId', 'date', 'status', 'completedCount',
+          'completedAtIso', 'notes', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == logId &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        isValidId(data.habitId) &&
+        data.date is string && data.date.size() >= 4 && data.date.size() <= 32 &&
+        data.status in ['COMPLETED', 'SKIPPED', 'MISSED'] &&
+        (data.completedCount is int || data.completedCount is float) &&
+        data.completedCount >= 0 && data.completedCount <= 100 &&
+        isOptionalString(data, 'completedAtIso', 64) &&
+        isOptionalString(data, 'notes', 2000) &&
+        isOptionalString(data, 'updatedAtIso', 64) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWaterLog(data, logId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'date', 'time', 'amountMl', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'date', 'time', 'amountMl', 'note',
+          'createdAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == logId &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.date is string && data.date.size() >= 4 && data.date.size() <= 32 &&
+        data.time is string && data.time.size() >= 1 && data.time.size() <= 16 &&
+        (data.amountMl is int || data.amountMl is float) &&
+        data.amountMl >= 10 && data.amountMl <= 5000 &&
+        isOptionalString(data, 'note', 300) &&
+        isOptionalString(data, 'createdAtIso', 64) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDailyRoutine(data, routineId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'time', 'category', 'repeatDays',
+          'reminderEnabled', 'completedDates', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'time', 'endTime', 'category', 'repeatDays',
+          'reminderEnabled', 'notes', 'linkedHabitId', 'completedDates', 'isActive',
+          'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == routineId &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.time is string && data.time.size() >= 4 && data.time.size() <= 16 &&
+        isOptionalString(data, 'endTime', 16) &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+        isValidDayList(data.repeatDays) &&
+        data.reminderEnabled is bool &&
+        isOptionalString(data, 'notes', 2000) &&
+        isOptionalString(data, 'linkedHabitId', 128) &&
+        data.completedDates is list && data.completedDates.size() <= 400 &&
+        (data.completedDates.size() == 0 || (data.completedDates[0] is string && data.completedDates[0].size() <= 32)) &&
+        data.isActive is bool &&
+        isOptionalString(data, 'createdAtIso', 64) &&
+        isOptionalString(data, 'updatedAtIso', 64) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHabitSettings(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'water', 'notifications', 'snoozedReminders',
+          'notificationLogs', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'water', 'notifications', 'snoozedReminders',
+          'notificationLogs', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.water is map && data.water.keys().size() <= 20 &&
+        data.notifications is map && data.notifications.keys().size() <= 25 &&
+        data.snoozedReminders is list && data.snoozedReminders.size() <= 100 &&
+        (data.snoozedReminders.size() == 0 || data.snoozedReminders[0] is map) &&
+        data.notificationLogs is list && data.notificationLogs.size() <= 200 &&
+        (data.notificationLogs.size() == 0 || data.notificationLogs[0] is map) &&
+        isOptionalString(data, 'updatedAtIso', 64) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Collection Rules
     // =========================================================================
@@ -479,6 +627,146 @@ service cloud.firestore {
           ])
         );
       allow delete: if isVerifiedUser() && isValidId(reminderId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 7. Habits (Owner-Isolated Habit Definitions)
+    match /habits/{habitId} {
+      allow get: if isVerifiedUser() && isValidId(habitId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() &&
+        isValidId(habitId) &&
+        isValidHabit(incoming(), habitId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(habitId) &&
+        isValidHabit(incoming(), habitId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Status or reminder toggle
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'reminderEnabled', 'updatedAtIso', 'updatedAt'
+          ]) ||
+          // Action 2: Full habit edit
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'description', 'category', 'icon', 'color', 'startDate',
+            'targetFrequency', 'scheduleType', 'specificDays', 'reminderEnabled',
+            'reminderTime', 'reminderIntervalMinutes', 'startTime', 'endTime',
+            'goalDurationDays', 'status', 'soundEnabled', 'createdAtIso',
+            'updatedAtIso', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedUser() && isValidId(habitId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 8. Habit Logs (Owner-Isolated Daily Completions & Skips)
+    match /habitLogs/{logId} {
+      allow get: if isVerifiedUser() && isValidId(logId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() &&
+        isValidId(logId) &&
+        isValidHabitLog(incoming(), logId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(logId) &&
+        isValidHabitLog(incoming(), logId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().id == existing().id &&
+        incoming().habitId == existing().habitId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'date', 'status', 'completedCount', 'completedAtIso', 'notes', 'updatedAtIso', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(logId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 9. Water Logs (Owner-Isolated Hydration Intake Records)
+    match /waterLogs/{logId} {
+      allow get: if isVerifiedUser() && isValidId(logId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() &&
+        isValidId(logId) &&
+        isValidWaterLog(incoming(), logId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(logId) &&
+        isValidWaterLog(incoming(), logId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'date', 'time', 'amountMl', 'note', 'createdAtIso', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(logId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 10. Daily Routines (Owner-Isolated Chronological Schedule)
+    match /dailyRoutines/{routineId} {
+      allow get: if isVerifiedUser() && isValidId(routineId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() &&
+        isValidId(routineId) &&
+        isValidDailyRoutine(incoming(), routineId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(routineId) &&
+        isValidDailyRoutine(incoming(), routineId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Toggle daily completion or active state
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'completedDates', 'isActive', 'updatedAtIso', 'updatedAt'
+          ]) ||
+          // Action 2: Full routine edit
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'time', 'endTime', 'category', 'repeatDays', 'reminderEnabled',
+            'notes', 'linkedHabitId', 'completedDates', 'isActive', 'createdAtIso',
+            'updatedAtIso', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedUser() && isValidId(routineId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 11. Habit & Water Reminder Settings + Notification Logs (Keyed by userId)
+    match /habitSettings/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidHabitSettings(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidHabitSettings(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Update water settings
+          incoming().diff(existing()).affectedKeys().hasOnly(['water', 'updatedAtIso', 'updatedAt']) ||
+          // Action 2: Update notification preferences
+          incoming().diff(existing()).affectedKeys().hasOnly(['notifications', 'updatedAtIso', 'updatedAt']) ||
+          // Action 3: Update snoozed reminders or notification logs
+          incoming().diff(existing()).affectedKeys().hasOnly(['snoozedReminders', 'notificationLogs', 'updatedAtIso', 'updatedAt']) ||
+          // Action 4: Combined habit settings update
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'water', 'notifications', 'snoozedReminders', 'notificationLogs', 'updatedAtIso', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(userId) && isOwner(userId);
     }
   }
 }

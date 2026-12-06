@@ -14,13 +14,20 @@ import {
   Tag,
   Search,
   CheckSquare,
-  ArrowRight
+  ArrowRight,
+  Droplets
 } from 'lucide-react';
-import { Task, TaskStatus, MainCategory, CustomCategoryItem } from '../types';
+import { Task, TaskStatus, MainCategory, CustomCategoryItem, HabitItem, HabitLog, WaterLog } from '../types';
 import { getTodayFormatted, getPriorityBadgeStyle, getPriorityCardStyle, getAllCategories } from '../utils/taskUtils';
+import { isHabitScheduledForDate } from '../utils/habitUtils';
 
 interface CalendarViewProps {
   tasks?: Task[];
+  habits?: HabitItem[];
+  habitLogs?: HabitLog[];
+  waterLogs?: WaterLog[];
+  waterTargetMl?: number;
+  onOpenHabitTracker?: () => void;
   onSelectTask: (task: Task) => void;
   onUpdateStatus?: (taskId: string, newStatus: TaskStatus) => void;
   onQuickAddForDate?: (dateStr: string) => void;
@@ -30,6 +37,11 @@ interface CalendarViewProps {
 
 export const CalendarView: React.FC<CalendarViewProps> = ({
   tasks = [],
+  habits = [],
+  habitLogs = [],
+  waterLogs = [],
+  waterTargetMl = 2500,
+  onOpenHabitTracker,
   onSelectTask,
   onUpdateStatus,
   onQuickAddForDate,
@@ -42,7 +54,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   const [currentDate, setCurrentDate] = useState(new Date());
   const [selectedDateStr, setSelectedDateStr] = useState<string>(todayStr);
-  const [viewType, setViewType] = useState<'MONTH' | 'WEEK'>('MONTH');
+  const [viewType, setViewType] = useState<'MONTH' | 'WEEK' | 'DAY'>('MONTH');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<MainCategory | 'ALL'>('ALL');
   const [filterMode, setFilterMode] = useState<'SELECTED_DATE' | 'ALL_MONTH'>('SELECTED_DATE');
@@ -94,7 +106,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
       calendarDays.push(dateStr);
     }
-  } else {
+  } else if (viewType === 'WEEK') {
     // Week View: 7 days starting from Sunday
     const startOfWeek = new Date(currentDate);
     startOfWeek.setDate(currentDate.getDate() - currentDate.getDay());
@@ -104,7 +116,20 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       const dateStr = `${dayDate.getFullYear()}-${String(dayDate.getMonth() + 1).padStart(2, '0')}-${String(dayDate.getDate()).padStart(2, '0')}`;
       calendarDays.push(dateStr);
     }
+  } else {
+    calendarDays.push(selectedDateStr);
   }
+
+  const getWaterForDate = (dateStr: string) =>
+    waterLogs.filter((w) => w.date === dateStr).reduce((sum, w) => sum + w.amountMl, 0);
+
+  const getHabitStatsForDate = (dateStr: string) => {
+    const scheduled = habits.filter((h) => h.status === 'ACTIVE' && isHabitScheduledForDate(h, dateStr));
+    const completed = scheduled.filter((h) =>
+      habitLogs.some((l) => l.habitId === h.id && l.date === dateStr && l.status === 'COMPLETED')
+    ).length;
+    return { scheduled: scheduled.length, completed };
+  };
 
   // Helper to filter tasks for a given date
   const getTasksForDate = (dateStr: string) => {
@@ -189,7 +214,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             </button>
           )}
 
-          {/* Month / Week Switcher */}
+          {/* Month / Week / Day Switcher */}
           <div className="bg-slate-100 dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-700 flex text-xs font-bold">
             <button
               onClick={() => setViewType('MONTH')}
@@ -197,7 +222,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 viewType === 'MONTH' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
               }`}
             >
-              Month View
+              Month
             </button>
             <button
               onClick={() => setViewType('WEEK')}
@@ -205,7 +230,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 viewType === 'WEEK' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
               }`}
             >
-              Week View
+              Week
+            </button>
+            <button
+              onClick={() => setViewType('DAY')}
+              className={`px-3 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                viewType === 'DAY' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+              }`}
+            >
+              Day
             </button>
           </div>
         </div>
@@ -407,6 +440,32 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               </button>
             )}
           </div>
+
+          {/* Habit & Hydration Summary for Selected Date */}
+          {(habits.length > 0 || waterLogs.length > 0) && (
+            <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 flex items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-3 tabular-nums">
+                <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Habits: {getHabitStatsForDate(selectedDateStr).completed}/{getHabitStatsForDate(selectedDateStr).scheduled}
+                </span>
+                <span className="text-slate-300 dark:text-slate-700">·</span>
+                <span className="inline-flex items-center gap-1 font-medium text-sky-700 dark:text-sky-400">
+                  <Droplets className="w-3.5 h-3.5" />
+                  Water: {getWaterForDate(selectedDateStr)} / {waterTargetMl} ml
+                </span>
+              </div>
+              {onOpenHabitTracker && (
+                <button
+                  type="button"
+                  onClick={onOpenHabitTracker}
+                  className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline shrink-0"
+                >
+                  Open Habit Tracker
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Mode Switcher Pills: Selected Date vs All Month */}
           <div className="flex items-center justify-between bg-slate-100 dark:bg-slate-900 p-1 rounded-xl text-xs font-bold">

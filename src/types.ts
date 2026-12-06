@@ -325,6 +325,7 @@ export interface NotificationItem {
 
 export type ViewMode = 
   | 'DASHBOARD'
+  | 'HABIT_TRACKER'
   | 'DAILY_WORKING'
   | 'MEETING_NOTES'
   | 'REMINDERS'
@@ -338,3 +339,184 @@ export type ViewMode =
   | 'HOME_WORKS'
   | 'CALENDAR'
   | 'REPORTS';
+
+// ============================================================================
+// Habit Tracker, Water Reminder, Daily Routine & Smart Notification Types
+// ============================================================================
+export type HabitSubTab =
+  | 'OVERVIEW'
+  | 'HABITS'
+  | 'WATER'
+  | 'ROUTINE'
+  | 'ACHIEVEMENTS'
+  | 'ANALYTICS'
+  | 'NOTIFICATIONS';
+
+export type HabitCategory =
+  | 'Health & Fitness'
+  | 'Drinking Water'
+  | 'Walking'
+  | 'Exercise'
+  | 'Sleep Schedule'
+  | 'Reading'
+  | 'Learning'
+  | 'Meditation'
+  | 'Nutrition'
+  | 'Productivity'
+  | 'Personal Development'
+  | 'Custom Habits';
+
+export type HabitScheduleType = 'DAILY' | 'WEEKLY' | 'CUSTOM';
+
+export type HabitStatus = 'ACTIVE' | 'PAUSED' | 'ARCHIVED';
+
+export interface HabitItem {
+  id: string;
+  name: string;
+  description: string;
+  category: HabitCategory;
+  icon: string;              // Lucide icon key or short identifier
+  color: string;             // Accent hex or semantic token
+  startDate: string;         // YYYY-MM-DD
+  targetFrequency: number;   // Target completions per day or per week
+  scheduleType: HabitScheduleType;
+  specificDays: number[];    // 0 (Sun) - 6 (Sat)
+  reminderEnabled: boolean;
+  reminderTime?: string;     // HH:mm
+  reminderIntervalMinutes?: number; // Optional interval in minutes
+  startTime?: string;        // HH:mm window start
+  endTime?: string;          // HH:mm window end
+  goalDurationDays?: number; // e.g., 30, 60, 100
+  status: HabitStatus;
+  soundEnabled?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type HabitLogStatus = 'COMPLETED' | 'SKIPPED' | 'MISSED';
+
+export interface HabitLog {
+  id: string;                // e.g., HLOG_{habitId}_{YYYY-MM-DD}
+  habitId: string;
+  date: string;              // YYYY-MM-DD
+  status: HabitLogStatus;
+  completedCount: number;
+  completedAtIso?: string;
+  notes?: string;
+  updatedAt?: string;
+}
+
+export interface WaterLog {
+  id: string;                // e.g., WLOG_{timestamp}
+  date: string;              // YYYY-MM-DD
+  time: string;              // HH:mm
+  amountMl: number;
+  note?: string;
+  createdAtIso?: string;
+}
+
+export interface WaterReminderSettings {
+  enabled: boolean;
+  dailyTargetMl: number;       // Customizable default 2500 ml (not medical advice)
+  glassSizeMl: number;         // Default 250 ml
+  intervalMinutes: number;     // 15, 20, 30, 45, 60, 90, or custom
+  startTime: string;           // HH:mm default 09:00
+  endTime: string;             // HH:mm default 18:00
+  activeDays: number[];        // 0-6
+  soundEnabled: boolean;
+  autoPauseWhenGoalReached: boolean;
+}
+
+export interface NotificationPreferences {
+  inAppPopupEnabled: boolean;
+  desktopNotificationEnabled: boolean;
+  backgroundPushEnabled: boolean;
+  soundEnabled: boolean;
+  soundVolume: number;         // 0 to 1
+  defaultSnoozeMinutes: number;// 5, 10, 15
+  quietHoursEnabled: boolean;
+  quietHoursStart: string;     // HH:mm e.g. 22:30
+  quietHoursEnd: string;       // HH:mm e.g. 06:30
+  timezone: string;            // Default 'Asia/Kolkata'
+  dateFormat: 'DD/MM/YYYY' | 'MM/DD/YYYY' | 'YYYY-MM-DD';
+  clockFormat: '12H' | '24H';
+}
+
+export type NotificationCategory =
+  | 'WATER'
+  | 'HABIT'
+  | 'TASK'
+  | 'PERSONAL'
+  | 'SYSTEM';
+
+export type NotificationDeliveryStatus =
+  | 'UPCOMING'
+  | 'DELIVERED'
+  | 'COMPLETED'
+  | 'SNOOZED'
+  | 'SKIPPED'
+  | 'DISMISSED'
+  | 'MISSED';
+
+export interface SnoozedReminderItem {
+  id: string;
+  occurrenceId: string;
+  category: NotificationCategory;
+  sourceId: string;
+  title: string;
+  message: string;
+  triggerAtIso: string;
+  snoozeMinutes: number;
+  createdAtIso: string;
+}
+
+export interface UnifiedNotificationLog {
+  id: string;
+  occurrenceId: string;
+  category: NotificationCategory;
+  sourceId?: string;
+  title: string;
+  message: string;
+  scheduledTime?: string;      // HH:mm or ISO
+  deliveredAtIso: string;
+  status: NotificationDeliveryStatus;
+  isRead: boolean;
+  actionTaken?: string;
+}
+
+export interface DailyRoutineItem {
+  id: string;
+  title: string;
+  time: string;                // HH:mm
+  endTime?: string;            // Optional HH:mm
+  category: HabitCategory;
+  repeatDays: number[];        // 0-6
+  reminderEnabled: boolean;
+  notes?: string;
+  linkedHabitId?: string;
+  completedDates: string[];    // Bounded list of YYYY-MM-DD dates completed
+  isActive: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface HabitSettingsDoc {
+  water: WaterReminderSettings;
+  notifications: NotificationPreferences;
+  snoozedReminders: SnoozedReminderItem[];
+  notificationLogs: UnifiedNotificationLog[];
+  updatedAt?: string;
+}
+
+export interface ActiveSmartPopup {
+  occurrenceId: string;
+  category: NotificationCategory;
+  sourceId: string;
+  title: string;
+  message: string;
+  scheduledTime: string;
+  nextReminderTime?: string;
+  waterConsumedMl?: number;
+  waterTargetMl?: number;
+}
+
