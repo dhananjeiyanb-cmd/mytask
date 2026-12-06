@@ -5,7 +5,6 @@ import {
   Calendar,
   Clock,
   FileText,
-  Kanban,
   BarChart3,
   Plus,
   X
@@ -65,7 +64,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'DAILY_WORKING', label: 'Daily Working', icon: Clock, isRecording: Boolean(activeTimer) },
     { id: 'MEETING_NOTES', label: 'Meeting Notes', icon: FileText, count: meetingsCount || undefined },
     { id: 'CALENDAR', label: 'Upcoming', icon: Calendar },
-    { id: 'KANBAN', label: 'Kanban Board', icon: Kanban },
     { id: 'REPORTS', label: 'Reports', icon: BarChart3 },
   ];
 

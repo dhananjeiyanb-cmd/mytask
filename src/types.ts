@@ -299,5 +299,4 @@ export type ViewMode =
   | 'PERSONAL_WORK'
   | 'HOME_WORKS'
   | 'CALENDAR'
-  | 'KANBAN'
   | 'REPORTS';

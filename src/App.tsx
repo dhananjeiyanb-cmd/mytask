@@ -70,7 +70,6 @@ import { DepartmentDashboardView } from './components/DepartmentDashboardView';
 import { InnovationHubView } from './components/InnovationHubView';
 import { FollowUpView } from './components/FollowUpView';
 import { CalendarView } from './components/CalendarView';
-import { KanbanView } from './components/KanbanView';
 import { ReportsView } from './components/ReportsView';
 import { TaskFormModal } from './components/TaskFormModal';
 import { TaskDetailModal } from './components/TaskDetailModal';
@@ -2032,16 +2031,6 @@ export default function App() {
             onQuickAddForDate={(dateStr) => handleQuickAdd(undefined, dateStr)}
             onOpenGoogleCalendarModal={() => setIsGoogleCalendarOpen(true)}
             customCategories={customCategories}
-          />
-        );
-
-      case 'KANBAN':
-        return (
-          <KanbanView
-            tasks={tasks}
-            onSelectTask={handleSelectTask}
-            onUpdateStatus={handleUpdateStatus}
-            onQuickAdd={() => handleQuickAdd()}
           />
         );
 
