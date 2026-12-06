@@ -1,6 +1,6 @@
 import React from 'react';
-import { X, Bell, AlertTriangle, Clock, CheckCircle2, Phone, Calendar } from 'lucide-react';
-import { NotificationItem, Task } from '../types';
+import { X, Bell, AlertTriangle, Clock, Calendar, Cake, Star } from 'lucide-react';
+import { NotificationItem } from '../types';
 
 interface NotificationDrawerProps {
   isOpen: boolean;
@@ -74,10 +74,20 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
                 >
                   <div className="flex items-center justify-between text-[11px] font-bold mb-1">
                     <span className="flex items-center gap-1">
-                      {n.severity === 'critical' && <AlertTriangle className="w-3.5 h-3.5 text-red-600" />}
-                      {n.severity === 'warning' && <Clock className="w-3.5 h-3.5 text-amber-600" />}
-                      {n.severity === 'info' && <Calendar className="w-3.5 h-3.5 text-blue-600" />}
-                      {n.type.replace('_', ' ')}
+                      {n.type === 'BIRTHDAY' ? (
+                        <Cake className="w-3.5 h-3.5 text-rose-500" />
+                      ) : n.type === 'SPECIAL_DAY' ? (
+                        <Star className="w-3.5 h-3.5 text-amber-500" />
+                      ) : n.type === 'REMINDER' ? (
+                        <Bell className="w-3.5 h-3.5 text-indigo-600" />
+                      ) : (
+                        <>
+                          {n.severity === 'critical' && <AlertTriangle className="w-3.5 h-3.5 text-red-600" />}
+                          {n.severity === 'warning' && <Clock className="w-3.5 h-3.5 text-amber-600" />}
+                          {n.severity === 'info' && <Calendar className="w-3.5 h-3.5 text-blue-600" />}
+                        </>
+                      )}
+                      {n.type.replace(/_/g, ' ')}
                     </span>
                     <span className="text-[10px] text-slate-400">{n.timestamp}</span>
                   </div>

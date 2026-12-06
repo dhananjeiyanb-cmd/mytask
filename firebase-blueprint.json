@@ -185,6 +185,10 @@
           "type": "string",
           "maxLength": 320
         },
+        "personalSubTabId": {
+          "type": "string",
+          "maxLength": 128
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -460,6 +464,10 @@
           "type": "array",
           "description": "Bounded list of user-created custom task categories persisted across sessions (max 100)."
         },
+        "personalSubTabs": {
+          "type": "array",
+          "description": "Bounded list of user-named Personal Work sub-tabs for classifying personal tasks and reminders (max 100)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -470,6 +478,116 @@
         }
       },
       "required": ["ownerId", "isDarkMode", "assigneeDirectory", "createdAt", "updatedAt"]
+    },
+    "Reminder": {
+      "title": "Reminder",
+      "description": "User-owned birthday and general reminders with optional Google Calendar sync metadata.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["BIRTHDAY", "SPECIAL_DAY", "GENERAL"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "personName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "relation": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "date": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32
+        },
+        "endDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "time": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "allDay": {
+          "type": "boolean"
+        },
+        "recurrence": {
+          "type": "string",
+          "enum": ["YEARLY", "NONE", "DAILY", "WEEKLY", "MONTHLY"]
+        },
+        "popupMinutesBefore": {
+          "type": "number"
+        },
+        "sendEmailReminder": {
+          "type": "boolean"
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 320
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 5000
+        },
+        "isCompleted": {
+          "type": "boolean"
+        },
+        "googleCalendarEventId": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "googleCalendarLink": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "googleSyncedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "personalSubTabId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAtIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "updatedAtIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "type", "title", "date", "recurrence", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -492,6 +610,10 @@
     "/appPrefs/{userId}": {
       "schema": { "$ref": "#/entities/AppPrefs" },
       "description": "User-owned workspace preferences, live timer state, and assignee email directory keyed by UID."
+    },
+    "/reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/Reminder" },
+      "description": "Owner-isolated birthday reminders and custom reminders with Google Calendar sync metadata."
     }
   }
 }

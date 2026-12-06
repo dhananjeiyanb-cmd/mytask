@@ -12,7 +12,9 @@ import {
   MeetingPoint,
   MomTemplateConfig,
   AssigneeContact,
-  CustomCategoryItem
+  CustomCategoryItem,
+  ReminderItem,
+  PersonalSubTab
 } from './types';
 import { isLegacyDummyTask } from './data/initialTasks';
 import { 
@@ -24,6 +26,7 @@ import {
   getAllCategories,
   getCategoryLabel
 } from './utils/taskUtils';
+import { generateReminderNotifications } from './utils/reminderUtils';
 import { DEFAULT_MOM_TEMPLATE } from './utils/momUtils';
 import {
   subscribeToAuthState,
@@ -44,8 +47,14 @@ import {
   saveMomTemplateToDb,
   subscribeToAppPrefs,
   saveAppPrefsToDb,
-  AppPrefsRecord
+  AppPrefsRecord,
+  subscribeToReminders,
+  fetchAllRemindersOnce,
+  saveReminderToDb,
+  batchSaveRemindersToDb,
+  deleteReminderFromDb
 } from './lib/firebase';
+import { syncReminderToGoogleCalendar, getCachedAccessToken } from './lib/googleCalendar';
 import {
   checkMysqlStatus,
   saveTaskToMysqlApi,
@@ -64,6 +73,9 @@ import { Header } from './components/Header';
 import { DashboardView } from './components/DashboardView';
 import { DailyWorkingView, ActiveTimerState, formatMinutesToReadable } from './components/DailyWorkingView';
 import { MeetingNotesView } from './components/MeetingNotesView';
+import { RemindersView } from './components/RemindersView';
+import { BulkImportOptions, BulkImportResult } from './components/BulkRemindersUploadModal';
+import { PersonalWorkView } from './components/PersonalWorkView';
 import { RightSchedulePanel } from './components/RightSchedulePanel';
 import { MyTasksView } from './components/MyTasksView';
 import { DepartmentDashboardView } from './components/DepartmentDashboardView';
@@ -87,11 +99,14 @@ const MEETINGS_STORAGE_KEY = 'exec_portal_meetings_v1';
 const MOM_TEMPLATE_STORAGE_KEY = 'exec_portal_mom_template_v1';
 const ASSIGNEES_STORAGE_KEY = 'exec_portal_assignees_v1';
 const CUSTOM_CATEGORIES_STORAGE_KEY = 'exec_portal_custom_categories_v1';
+const PERSONAL_SUBTABS_STORAGE_KEY = 'exec_portal_personal_subtabs_v1';
+const REMINDERS_STORAGE_KEY = 'exec_portal_reminders_v1';
 const PENDING_SYNC_KEY = 'exec_portal_pending_sync_v1';
 
 interface PendingSyncQueue {
   tasks: Record<string, Task>;
   meetings: Record<string, MeetingNote>;
+  reminders: Record<string, ReminderItem>;
   momTemplate?: MomTemplateConfig;
   appPrefs?: AppPrefsRecord;
 }
@@ -192,7 +207,31 @@ export default function App() {
     return [];
   });
 
+  const [reminders, setReminders] = useState<ReminderItem[]>(() => {
+    try {
+      const cached = localStorage.getItem(REMINDERS_STORAGE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+
+  const [personalSubTabs, setPersonalSubTabs] = useState<PersonalSubTab[]>(() => {
+    try {
+      const cached = localStorage.getItem(PERSONAL_SUBTABS_STORAGE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+
   const meetingsRef = useRef<MeetingNote[]>(meetings);
+  const remindersRef = useRef<ReminderItem[]>(reminders);
+  const personalSubTabsRef = useRef<PersonalSubTab[]>(personalSubTabs);
   const momTemplateRef = useRef<MomTemplateConfig>(momTemplate);
   const assigneeDirectoryRef = useRef<AssigneeContact[]>(assigneeDirectory);
   const customCategoriesRef = useRef<CustomCategoryItem[]>(customCategories);
@@ -201,6 +240,20 @@ export default function App() {
   useEffect(() => {
     meetingsRef.current = meetings;
   }, [meetings]);
+
+  useEffect(() => {
+    remindersRef.current = reminders;
+    try {
+      localStorage.setItem(REMINDERS_STORAGE_KEY, JSON.stringify(reminders));
+    } catch {}
+  }, [reminders]);
+
+  useEffect(() => {
+    personalSubTabsRef.current = personalSubTabs;
+    try {
+      localStorage.setItem(PERSONAL_SUBTABS_STORAGE_KEY, JSON.stringify(personalSubTabs));
+    } catch {}
+  }, [personalSubTabs]);
 
   useEffect(() => {
     momTemplateRef.current = momTemplate;
@@ -230,13 +283,14 @@ export default function App() {
           return {
             tasks: parsed.tasks || {},
             meetings: parsed.meetings || {},
+            reminders: parsed.reminders || {},
             momTemplate: parsed.momTemplate,
             appPrefs: parsed.appPrefs
           };
         }
       }
     } catch {}
-    return { tasks: {}, meetings: {} };
+    return { tasks: {}, meetings: {}, reminders: {} };
   };
 
   const writePendingQueue = (queue: PendingSyncQueue) => {
@@ -244,6 +298,7 @@ export default function App() {
       const hasAny =
         Object.keys(queue.tasks).length > 0 ||
         Object.keys(queue.meetings).length > 0 ||
+        Object.keys(queue.reminders || {}).length > 0 ||
         Boolean(queue.momTemplate) ||
         Boolean(queue.appPrefs);
       if (hasAny) {
@@ -257,12 +312,14 @@ export default function App() {
   const enqueuePendingSync = (patch: {
     task?: Task;
     meeting?: MeetingNote;
+    reminder?: ReminderItem;
     momTemplate?: MomTemplateConfig;
     appPrefs?: AppPrefsRecord;
   }) => {
     const q = readPendingQueue();
     if (patch.task) q.tasks[patch.task.id] = patch.task;
     if (patch.meeting) q.meetings[patch.meeting.id] = patch.meeting;
+    if (patch.reminder) q.reminders[patch.reminder.id] = patch.reminder;
     if (patch.momTemplate) q.momTemplate = patch.momTemplate;
     if (patch.appPrefs) q.appPrefs = { ...(q.appPrefs || {}), ...patch.appPrefs };
     writePendingQueue(q);
@@ -428,22 +485,66 @@ export default function App() {
   };
 
   const persistAppPrefsAuto = async (prefs: AppPrefsRecord): Promise<void> => {
+    const mergedPrefs: AppPrefsRecord = {
+      ...prefs,
+      customCategories: prefs.customCategories ?? customCategoriesRef.current,
+      personalSubTabs: prefs.personalSubTabs ?? personalSubTabsRef.current
+    };
     if (authUserRef.current) {
       try {
-        await saveAppPrefsToDb(prefs);
+        await saveAppPrefsToDb(mergedPrefs);
       } catch (err) {
-        enqueuePendingSync({ appPrefs: prefs });
+        enqueuePendingSync({ appPrefs: mergedPrefs });
         console.warn('Background Firestore prefs auto-save queued for retry:', err);
       }
     } else {
-      enqueuePendingSync({ appPrefs: prefs });
+      enqueuePendingSync({ appPrefs: mergedPrefs });
     }
     if (isMysqlConnectedRef.current) {
       try {
-        await saveSettingToMysqlApi('app_prefs', prefs as Record<string, any>);
+        await saveSettingToMysqlApi('app_prefs', mergedPrefs as Record<string, any>);
       } catch (err) {
         console.warn('Background AWS MySQL prefs auto-sync failed:', err);
       }
+    }
+  };
+
+  const persistReminderAuto = async (reminder: ReminderItem): Promise<void> => {
+    if (authUserRef.current) {
+      try {
+        await saveReminderToDb(reminder);
+      } catch (err) {
+        enqueuePendingSync({ reminder });
+        throw err;
+      }
+    } else {
+      enqueuePendingSync({ reminder });
+    }
+  };
+
+  const batchPersistRemindersAuto = async (items: ReminderItem[]): Promise<number> => {
+    if (items.length === 0) return 0;
+    if (authUserRef.current) {
+      try {
+        return await batchSaveRemindersToDb(items);
+      } catch (err) {
+        items.forEach((r) => enqueuePendingSync({ reminder: r }));
+        throw err;
+      }
+    } else {
+      items.forEach((r) => enqueuePendingSync({ reminder: r }));
+      return items.length;
+    }
+  };
+
+  const deleteReminderAuto = async (reminderId: string): Promise<void> => {
+    const q = readPendingQueue();
+    if (q.reminders?.[reminderId]) {
+      delete q.reminders[reminderId];
+      writePendingQueue(q);
+    }
+    if (authUserRef.current) {
+      await deleteReminderFromDb(reminderId);
     }
   };
 
@@ -452,9 +553,11 @@ export default function App() {
     const q = readPendingQueue();
     const pendingTasks = Object.values(q.tasks);
     const pendingMeetings = Object.values(q.meetings);
+    const pendingReminders = Object.values(q.reminders || {});
     if (
       pendingTasks.length === 0 &&
       pendingMeetings.length === 0 &&
+      pendingReminders.length === 0 &&
       !q.momTemplate &&
       !q.appPrefs
     ) {
@@ -475,6 +578,10 @@ export default function App() {
           }
         }
         q.meetings = {};
+      }
+      if (pendingReminders.length > 0) {
+        await batchSaveRemindersToDb(pendingReminders);
+        q.reminders = {};
       }
       if (q.momTemplate) {
         await persistMomTemplateAuto(q.momTemplate);
@@ -544,9 +651,11 @@ export default function App() {
     // Capture local browser data synchronously before Firestore listeners fire
     const localTasksSnapshot = [...tasksRef.current];
     const localMeetingsSnapshot = [...meetingsRef.current];
+    const localRemindersSnapshot = [...remindersRef.current];
     const localTemplateSnapshot = { ...momTemplateRef.current };
     const localAssigneesSnapshot = [...assigneeDirectoryRef.current];
     const localCustomCategoriesSnapshot = [...customCategoriesRef.current];
+    const localPersonalSubTabsSnapshot = [...personalSubTabsRef.current];
 
     // 1. Upsert user profile & auto-save any existing local data into Firebase once per sign-in
     const syncLocalDataToFirebaseOnce = async () => {
@@ -556,9 +665,10 @@ export default function App() {
       try {
         await upsertUserProfile(authUser);
 
-        const [remoteTasks, remoteMeetings] = await Promise.all([
+        const [remoteTasks, remoteMeetings, remoteReminders] = await Promise.all([
           fetchAllTasksOnce(uid).catch(() => [] as Task[]),
-          fetchAllMeetingsOnce(uid).catch(() => [] as MeetingNote[])
+          fetchAllMeetingsOnce(uid).catch(() => [] as MeetingNote[]),
+          fetchAllRemindersOnce(uid).catch(() => [] as ReminderItem[])
         ]);
 
         const remoteTaskIds = new Set(remoteTasks.map(t => t.id));
@@ -577,10 +687,22 @@ export default function App() {
           await batchSaveMeetingsToDb(localMeetingsToUpload);
         }
 
-        if (localTasksToUpload.length > 0 || localMeetingsToUpload.length > 0) {
+        const remoteReminderIds = new Set(remoteReminders.map(r => r.id));
+        const localRemindersToUpload = localRemindersSnapshot.filter(
+          r => r && r.id && !remoteReminderIds.has(r.id)
+        );
+        if (localRemindersToUpload.length > 0) {
+          await batchSaveRemindersToDb(localRemindersToUpload);
+        }
+
+        if (
+          localTasksToUpload.length > 0 ||
+          localMeetingsToUpload.length > 0 ||
+          localRemindersToUpload.length > 0
+        ) {
           setToastNotification({
             type: 'success',
-            message: `Saved ${localTasksToUpload.length} task(s) and ${localMeetingsToUpload.length} meeting note(s) into your Firebase database!`
+            message: `Saved ${localTasksToUpload.length} task(s), ${localMeetingsToUpload.length} meeting note(s), and ${localRemindersToUpload.length} reminder(s) into your Firebase database!`
           });
           setTimeout(() => setToastNotification(null), 5000);
         }
@@ -592,6 +714,7 @@ export default function App() {
     let cancelled = false;
     let unsubTasks: (() => void) | undefined;
     let unsubMeetings: (() => void) | undefined;
+    let unsubReminders: (() => void) | undefined;
     let unsubTemplate: (() => void) | undefined;
     let unsubPrefs: (() => void) | undefined;
 
@@ -643,6 +766,14 @@ export default function App() {
         (err) => console.error('Firestore meetings subscription error:', err)
       );
 
+      unsubReminders = subscribeToReminders(
+        uid,
+        (fetchedReminders) => {
+          setReminders(fetchedReminders || []);
+        },
+        (err) => console.error('Firestore reminders subscription error:', err)
+      );
+
       let templateInitialized = false;
       unsubTemplate = subscribeToMomTemplate(
         uid,
@@ -676,13 +807,17 @@ export default function App() {
             if (Array.isArray(fetchedPrefs.customCategories)) {
               setCustomCategories(fetchedPrefs.customCategories);
             }
+            if (Array.isArray(fetchedPrefs.personalSubTabs)) {
+              setPersonalSubTabs(fetchedPrefs.personalSubTabs);
+            }
           } else if (!prefsInitialized) {
             prefsInitialized = true;
             void saveAppPrefsToDb({
               isDarkMode,
               activeTimer,
               assigneeDirectory: localAssigneesSnapshot,
-              customCategories: localCustomCategoriesSnapshot
+              customCategories: localCustomCategoriesSnapshot,
+              personalSubTabs: localPersonalSubTabsSnapshot
             }).catch(() => {});
           }
         },
@@ -694,6 +829,7 @@ export default function App() {
       cancelled = true;
       unsubTasks?.();
       unsubMeetings?.();
+      unsubReminders?.();
       unsubTemplate?.();
       unsubPrefs?.();
     };
@@ -767,6 +903,7 @@ export default function App() {
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [formCategoryPreset, setFormCategoryPreset] = useState<MainCategory | undefined>(undefined);
   const [formDueDatePreset, setFormDueDatePreset] = useState<string | undefined>(undefined);
+  const [formPersonalSubTabPreset, setFormPersonalSubTabPreset] = useState<string | undefined>(undefined);
 
   const [isNotificationOpen, setIsNotificationOpen] = useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
@@ -776,8 +913,11 @@ export default function App() {
   const [isGoogleTasksOpen, setIsGoogleTasksOpen] = useState<boolean>(false);
   const [toastNotification, setToastNotification] = useState<{ message: string; type: 'success' | 'info' | 'error' } | null>(null);
 
-  // Notifications calculation
-  const notifications = generateNotifications(tasks);
+  // Notifications calculation (Birthdays & Reminders + Task alerts)
+  const notifications = [
+    ...generateReminderNotifications(reminders),
+    ...generateNotifications(tasks)
+  ];
 
   // Navigation Handlers
   const handleNavigateToView = (view: ViewMode) => {
@@ -879,7 +1019,8 @@ export default function App() {
         googleCalendarEventId: taskData.googleCalendarEventId,
         googleCalendarLink: taskData.googleCalendarLink,
         googleTaskId: taskData.googleTaskId,
-        googleSyncEmail: taskData.googleSyncEmail
+        googleSyncEmail: taskData.googleSyncEmail,
+        personalSubTabId: taskData.personalSubTabId
       };
 
       try {
@@ -1169,8 +1310,9 @@ export default function App() {
       setIsLoadingDb(true);
       const taskCount = tasks.length > 0 ? await batchSaveTasksToDb(tasks) : 0;
       const meetingCount = meetings.length > 0 ? await batchSaveMeetingsToDb(meetings) : 0;
+      const reminderCount = reminders.length > 0 ? await batchSaveRemindersToDb(reminders) : 0;
       await saveMomTemplateToDb(momTemplate);
-      await saveAppPrefsToDb({ isDarkMode, activeTimer, assigneeDirectory, customCategories });
+      await saveAppPrefsToDb({ isDarkMode, activeTimer, assigneeDirectory, customCategories, personalSubTabs });
 
       if (isMysqlConnectedRef.current) {
         await syncAllToMysqlApi({
@@ -1183,7 +1325,7 @@ export default function App() {
 
       setToastNotification({
         type: 'success',
-        message: `Synchronized all data (${taskCount} task(s), ${meetingCount} meeting(s), MoM templates & preferences) to database!`
+        message: `Synchronized all data (${taskCount} task(s), ${meetingCount} meeting(s), ${reminderCount} reminder(s), templates & preferences) to database!`
       });
       setTimeout(() => setToastNotification(null), 5000);
     } catch (err: any) {
@@ -1272,10 +1414,11 @@ export default function App() {
     );
   };
 
-  const handleQuickAdd = (categoryPreset?: string, dueDatePreset?: string) => {
+  const handleQuickAdd = (categoryPreset?: string, dueDatePreset?: string, personalSubTabId?: string) => {
     setEditingTask(null);
     setFormCategoryPreset(categoryPreset as MainCategory);
     setFormDueDatePreset(dueDatePreset);
+    setFormPersonalSubTabPreset(personalSubTabId);
     setIsFormModalOpen(true);
   };
 
@@ -1285,6 +1428,10 @@ export default function App() {
   };
 
   const handleSelectTaskById = (taskId: string) => {
+    if (taskId.startsWith('REMINDER:')) {
+      setCurrentView('REMINDERS');
+      return;
+    }
     const t = tasks.find(x => x.id === taskId);
     if (t) {
       handleSelectTask(t);
@@ -1833,6 +1980,172 @@ export default function App() {
     return created;
   };
 
+  // Personal Work Named Sub-Tabs handlers (auto-saved to Firestore + localStorage)
+  const handleAddPersonalSubTab = async (
+    rawName: string,
+    rawDescription?: string
+  ): Promise<PersonalSubTab> => {
+    const cleanName = rawName.trim().slice(0, 80);
+    const duplicate = personalSubTabsRef.current.find(
+      (t) => t.name.toLowerCase() === cleanName.toLowerCase()
+    );
+    if (duplicate) {
+      showToast(`Sub-tab "${duplicate.name}" already exists.`, 'info');
+      return duplicate;
+    }
+
+    const created: PersonalSubTab = {
+      id: `subtab_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName || 'Personal Tab',
+      description: rawDescription?.trim().slice(0, 160) || undefined,
+      createdAt: new Date().toISOString()
+    };
+
+    const nextList = [...personalSubTabsRef.current, created];
+    personalSubTabsRef.current = nextList;
+    setPersonalSubTabs(nextList);
+
+    await persistAppPrefsAuto({
+      isDarkMode,
+      activeTimer,
+      assigneeDirectory: assigneeDirectoryRef.current,
+      customCategories: customCategoriesRef.current,
+      personalSubTabs: nextList
+    });
+    showToast(`Created Personal sub-tab "${created.name}"!`, 'success');
+    return created;
+  };
+
+  const handleRenamePersonalSubTab = async (
+    subTabId: string,
+    rawName: string,
+    rawDescription?: string
+  ) => {
+    const cleanName = rawName.trim().slice(0, 80);
+    if (!cleanName) return;
+    const nextList = personalSubTabsRef.current.map((t) =>
+      t.id === subTabId
+        ? {
+            ...t,
+            name: cleanName,
+            description: rawDescription?.trim().slice(0, 160) || undefined
+          }
+        : t
+    );
+    personalSubTabsRef.current = nextList;
+    setPersonalSubTabs(nextList);
+
+    await persistAppPrefsAuto({
+      isDarkMode,
+      activeTimer,
+      assigneeDirectory: assigneeDirectoryRef.current,
+      customCategories: customCategoriesRef.current,
+      personalSubTabs: nextList
+    });
+    showToast(`Updated Personal sub-tab "${cleanName}".`, 'success');
+  };
+
+  const handleDeletePersonalSubTab = async (subTabId: string) => {
+    const target = personalSubTabsRef.current.find((t) => t.id === subTabId);
+    const nextList = personalSubTabsRef.current.filter((t) => t.id !== subTabId);
+    personalSubTabsRef.current = nextList;
+    setPersonalSubTabs(nextList);
+
+    await persistAppPrefsAuto({
+      isDarkMode,
+      activeTimer,
+      assigneeDirectory: assigneeDirectoryRef.current,
+      customCategories: customCategoriesRef.current,
+      personalSubTabs: nextList
+    });
+
+    // Keep tasks and reminders safe by unassigning the removed sub-tab ID
+    const affectedTasks = tasksRef.current.filter((t) => t.personalSubTabId === subTabId);
+    if (affectedTasks.length > 0) {
+      const updatedTasks = affectedTasks.map((t) => ({ ...t, personalSubTabId: undefined }));
+      setTasks((prev) =>
+        prev.map((t) => (t.personalSubTabId === subTabId ? { ...t, personalSubTabId: undefined } : t))
+      );
+      for (const t of updatedTasks) {
+        void persistTaskAuto(t).catch(() => {});
+      }
+    }
+
+    const affectedReminders = remindersRef.current.filter((r) => r.personalSubTabId === subTabId);
+    if (affectedReminders.length > 0) {
+      const updatedReminders = affectedReminders.map((r) => ({
+        ...r,
+        personalSubTabId: undefined,
+        updatedAt: new Date().toISOString()
+      }));
+      setReminders((prev) =>
+        prev.map((r) =>
+          r.personalSubTabId === subTabId ? { ...r, personalSubTabId: undefined } : r
+        )
+      );
+      for (const r of updatedReminders) {
+        void persistReminderAuto(r).catch(() => {});
+      }
+    }
+
+    showToast(
+      `Deleted sub-tab "${target?.name || ''}". Any tasks and reminders inside remain safe under All Personal.`,
+      'info'
+    );
+  };
+
+  const handleAssignTaskPersonalSubTab = async (taskId: string, subTabId: string) => {
+    const existing = tasksRef.current.find((t) => t.id === taskId);
+    if (!existing) return;
+    const nextSubTabId = subTabId || undefined;
+    if (existing.personalSubTabId === nextSubTabId) return;
+
+    const updated: Task = {
+      ...existing,
+      personalSubTabId: nextSubTabId
+    };
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
+    if (selectedTask?.id === taskId) {
+      setSelectedTask(updated);
+    }
+    try {
+      await persistTaskAuto(updated);
+      const subTabName = personalSubTabsRef.current.find((s) => s.id === nextSubTabId)?.name;
+      showToast(
+        subTabName
+          ? `Moved task to "${subTabName}".`
+          : 'Moved task to General Personal.',
+        'success'
+      );
+    } catch (err) {
+      console.error('Error assigning personal sub-tab to task:', err);
+    }
+  };
+
+  const handleAssignReminderPersonalSubTab = async (reminder: ReminderItem, subTabId: string) => {
+    const nextSubTabId = subTabId || undefined;
+    if (reminder.personalSubTabId === nextSubTabId) return;
+
+    const updated: ReminderItem = {
+      ...reminder,
+      personalSubTabId: nextSubTabId,
+      updatedAt: new Date().toISOString()
+    };
+    setReminders((prev) => prev.map((r) => (r.id === reminder.id ? updated : r)));
+    try {
+      await persistReminderAuto(updated);
+      const subTabName = personalSubTabsRef.current.find((s) => s.id === nextSubTabId)?.name;
+      showToast(
+        subTabName
+          ? `Moved reminder to "${subTabName}".`
+          : 'Removed reminder from Personal sub-tab.',
+        'success'
+      );
+    } catch (err) {
+      console.error('Error assigning personal sub-tab to reminder:', err);
+    }
+  };
+
   // Assign a Meeting Note point directly to another person's Google Calendar & persist all links to DB
   const handleCalendarAssignedFromMeeting = async (
     meeting: MeetingNote,
@@ -1947,6 +2260,257 @@ export default function App() {
     return { taskId: linkedTaskId };
   };
 
+  // =========================================================================
+  // Birthday & General Reminders Handlers (Firebase + Google Calendar Sync)
+  // =========================================================================
+  const handleSyncReminderToGoogleCalendar = async (
+    reminder: ReminderItem,
+    googleToken?: string
+  ): Promise<boolean> => {
+    const token = googleToken || getCachedAccessToken();
+    if (!token) {
+      showToast('Please connect Google Calendar first to sync reminders.', 'error');
+      return false;
+    }
+
+    try {
+      const createdEvent = await syncReminderToGoogleCalendar(token, reminder);
+      const syncedReminder: ReminderItem = {
+        ...reminder,
+        googleCalendarEventId: createdEvent.id || reminder.googleCalendarEventId,
+        googleCalendarLink: createdEvent.htmlLink || reminder.googleCalendarLink,
+        googleSyncedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+
+      setReminders((prev) => {
+        const exists = prev.some((r) => r.id === syncedReminder.id);
+        return exists
+          ? prev.map((r) => (r.id === syncedReminder.id ? syncedReminder : r))
+          : [syncedReminder, ...prev];
+      });
+
+      await persistReminderAuto(syncedReminder).catch(() => {});
+      showToast(
+        reminder.type === 'BIRTHDAY'
+          ? `Added ${reminder.personName || reminder.title}'s yearly birthday reminder to Google Calendar.`
+          : reminder.type === 'SPECIAL_DAY'
+          ? `Added Special Day "${reminder.title}" to Google Calendar.`
+          : `Added "${reminder.title}" to Google Calendar.`,
+        'success'
+      );
+      return true;
+    } catch (err: any) {
+      console.error('Error syncing reminder to Google Calendar:', err);
+      showToast(
+        `Google Calendar sync failed: ${err?.message || 'Please reconnect Google Calendar.'}`,
+        'error'
+      );
+      return false;
+    }
+  };
+
+  const handleSaveReminder = async (
+    reminder: ReminderItem,
+    options?: { syncToGoogleCalendar?: boolean; googleToken?: string }
+  ) => {
+    let finalReminder: ReminderItem = {
+      ...reminder,
+      updatedAt: new Date().toISOString()
+    };
+
+    setReminders((prev) => {
+      const exists = prev.some((r) => r.id === finalReminder.id);
+      return exists
+        ? prev.map((r) => (r.id === finalReminder.id ? finalReminder : r))
+        : [finalReminder, ...prev];
+    });
+
+    let syncedToCalendar = false;
+    if (options?.syncToGoogleCalendar && options.googleToken) {
+      try {
+        const createdEvent = await syncReminderToGoogleCalendar(options.googleToken, finalReminder);
+        finalReminder = {
+          ...finalReminder,
+          googleCalendarEventId: createdEvent.id || finalReminder.googleCalendarEventId,
+          googleCalendarLink: createdEvent.htmlLink || finalReminder.googleCalendarLink,
+          googleSyncedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        };
+        syncedToCalendar = true;
+        setReminders((prev) =>
+          prev.map((r) => (r.id === finalReminder.id ? finalReminder : r))
+        );
+      } catch (err: any) {
+        console.error('Failed to sync reminder to Google Calendar on save:', err);
+        showToast(
+          `Saved reminder, but Google Calendar sync failed: ${err?.message || 'Try Add to Calendar again.'}`,
+          'error'
+        );
+      }
+    }
+
+    try {
+      await persistReminderAuto(finalReminder);
+      if (syncedToCalendar) {
+        showToast(
+          finalReminder.type === 'BIRTHDAY'
+            ? `Saved ${finalReminder.personName || finalReminder.title}'s birthday & added yearly event to Google Calendar!`
+            : finalReminder.type === 'SPECIAL_DAY'
+            ? `Saved Special Day "${finalReminder.title}" & added to Google Calendar!`
+            : `Saved "${finalReminder.title}" & added to Google Calendar!`,
+          'success'
+        );
+      } else if (!options?.syncToGoogleCalendar) {
+        showToast(
+          finalReminder.type === 'BIRTHDAY'
+            ? `Saved ${finalReminder.personName || finalReminder.title}'s birthday reminder.`
+            : finalReminder.type === 'SPECIAL_DAY'
+            ? `Saved Special Day "${finalReminder.title}".`
+            : `Saved reminder "${finalReminder.title}".`,
+          'success'
+        );
+      }
+    } catch (err: any) {
+      console.error('Error saving reminder to database:', err);
+      showToast('Saved locally — will retry database sync automatically.', 'info');
+    }
+  };
+
+  const handleBulkImportReminders = async (
+    items: ReminderItem[],
+    options: BulkImportOptions
+  ): Promise<BulkImportResult> => {
+    if (items.length === 0) {
+      return { savedCount: 0, syncedCount: 0, failedCalendarCount: 0 };
+    }
+
+    const nowIso = new Date().toISOString();
+    const normalizedItems = items.map((item) => ({
+      ...item,
+      createdAt: item.createdAt || nowIso,
+      updatedAt: nowIso
+    }));
+
+    // Immediately show in UI
+    setReminders((prev) => {
+      const existingIds = new Set(normalizedItems.map((r) => r.id));
+      return [...normalizedItems, ...prev.filter((r) => !existingIds.has(r.id))];
+    });
+
+    // Save batch to Firestore (or queue if offline)
+    let savedToCloud = true;
+    try {
+      await batchPersistRemindersAuto(normalizedItems);
+    } catch (err) {
+      savedToCloud = false;
+      console.error('Bulk reminder Firestore batch save error:', err);
+    }
+
+    let syncedCount = 0;
+    let failedCalendarCount = 0;
+    const syncedUpdates: ReminderItem[] = [];
+
+    if (options.syncToGoogleCalendar && options.googleToken) {
+      for (let i = 0; i < normalizedItems.length; i++) {
+        const item = normalizedItems[i];
+        try {
+          const createdEvent = await syncReminderToGoogleCalendar(options.googleToken, item);
+          const updatedItem: ReminderItem = {
+            ...item,
+            googleCalendarEventId: createdEvent.id || item.googleCalendarEventId,
+            googleCalendarLink: createdEvent.htmlLink || item.googleCalendarLink,
+            googleSyncedAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+          };
+          syncedUpdates.push(updatedItem);
+          syncedCount += 1;
+        } catch (err) {
+          console.error(`Bulk Google Calendar sync failed for "${item.title}":`, err);
+          failedCalendarCount += 1;
+        }
+
+        options.onProgress?.(i + 1, normalizedItems.length);
+
+        // Gentle pacing to avoid Google Calendar API burst rate limits
+        if (i < normalizedItems.length - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 150));
+        }
+      }
+
+      if (syncedUpdates.length > 0) {
+        const updatedMap = new Map(syncedUpdates.map((u) => [u.id, u]));
+        setReminders((prev) => prev.map((r) => updatedMap.get(r.id) || r));
+        try {
+          await batchPersistRemindersAuto(syncedUpdates);
+        } catch (err) {
+          console.error('Error persisting bulk Google Calendar links to Firestore:', err);
+        }
+      }
+    }
+
+    const totalCount = normalizedItems.length;
+    if (options.syncToGoogleCalendar && options.googleToken) {
+      if (failedCalendarCount === 0) {
+        showToast(
+          `Uploaded ${totalCount} ${totalCount === 1 ? 'date' : 'dates'} & added all ${syncedCount} to Google Calendar!`,
+          'success'
+        );
+      } else if (syncedCount > 0) {
+        showToast(
+          `Saved ${totalCount} dates (${syncedCount} added to Google Calendar, ${failedCalendarCount} pending — use Sync to Calendar to retry).`,
+          'info'
+        );
+      } else {
+        showToast(
+          `Saved ${totalCount} dates, but Google Calendar sync failed. Please reconnect Google Calendar and click Sync.`,
+          'error'
+        );
+      }
+    } else if (savedToCloud) {
+      showToast(
+        `Uploaded and saved ${totalCount} ${totalCount === 1 ? 'date' : 'dates'}!`,
+        'success'
+      );
+    } else {
+      showToast(
+        `Saved ${totalCount} dates locally — will retry cloud sync automatically.`,
+        'info'
+      );
+    }
+
+    return {
+      savedCount: totalCount,
+      syncedCount,
+      failedCalendarCount
+    };
+  };
+
+  const handleDeleteReminder = async (reminderId: string) => {
+    setReminders((prev) => prev.filter((r) => r.id !== reminderId));
+    try {
+      await deleteReminderAuto(reminderId);
+      showToast('Reminder deleted.', 'info');
+    } catch (err: any) {
+      console.error('Error deleting reminder:', err);
+      showToast('Failed to delete reminder from database.', 'error');
+    }
+  };
+
+  const handleToggleCompleteReminder = async (reminder: ReminderItem) => {
+    const updated: ReminderItem = {
+      ...reminder,
+      isCompleted: !reminder.isCompleted,
+      updatedAt: new Date().toISOString()
+    };
+    setReminders((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+    try {
+      await persistReminderAuto(updated);
+    } catch (err) {
+      console.error('Error toggling reminder completion:', err);
+    }
+  };
+
   // Render main content area based on currentView
   const renderMainContent = () => {
     switch (currentView) {
@@ -2000,6 +2564,20 @@ export default function App() {
               setSettingsInitialTab('MOM_TEMPLATE');
               setIsSettingsOpen(true);
             }}
+            onShowToast={showToast}
+          />
+        );
+
+      case 'REMINDERS':
+        return (
+          <RemindersView
+            reminders={reminders}
+            personalSubTabs={personalSubTabs}
+            onSaveReminder={handleSaveReminder}
+            onBulkImportReminders={handleBulkImportReminders}
+            onDeleteReminder={handleDeleteReminder}
+            onToggleCompleteReminder={handleToggleCompleteReminder}
+            onSyncReminderToGoogleCalendar={handleSyncReminderToGoogleCalendar}
             onShowToast={showToast}
           />
         );
@@ -2087,14 +2665,23 @@ export default function App() {
 
       case 'PERSONAL_WORK':
         return (
-          <MyTasksView
-            tasks={tasks.filter(t => t.category === 'PERSONAL_WORK')}
+          <PersonalWorkView
+            tasks={tasks}
+            reminders={reminders}
+            personalSubTabs={personalSubTabs}
+            onAddSubTab={handleAddPersonalSubTab}
+            onRenameSubTab={handleRenamePersonalSubTab}
+            onDeleteSubTab={handleDeletePersonalSubTab}
+            onQuickAddTask={(subTabId) => handleQuickAdd('PERSONAL_WORK', undefined, subTabId)}
             onSelectTask={handleSelectTask}
-            onUpdateStatus={handleUpdateStatus}
-            onUpdateCategory={handleUpdateCategory}
-            customCategories={customCategories}
-            onAddCustomCategory={handleAddCustomCategory}
-            onQuickAdd={() => handleQuickAdd('PERSONAL_WORK')}
+            onUpdateTaskStatus={handleUpdateStatus}
+            onAssignTaskSubTab={handleAssignTaskPersonalSubTab}
+            onSaveReminder={handleSaveReminder}
+            onDeleteReminder={handleDeleteReminder}
+            onToggleCompleteReminder={handleToggleCompleteReminder}
+            onAssignReminderSubTab={handleAssignReminderPersonalSubTab}
+            onSyncReminderToGoogleCalendar={handleSyncReminderToGoogleCalendar}
+            onShowToast={showToast}
           />
         );
 
@@ -2169,6 +2756,7 @@ export default function App() {
         selectedCategory={selectedCategory}
         tasks={tasks}
         meetingsCount={meetings.length}
+        remindersCount={reminders.filter(r => !r.isCompleted).length}
         activeTimer={activeTimer}
         onQuickAdd={handleQuickAdd}
         onOpenGoogleCalendar={() => setIsGoogleCalendarOpen(true)}
@@ -2263,6 +2851,7 @@ export default function App() {
           setEditingTask(null);
           setFormCategoryPreset(undefined);
           setFormDueDatePreset(undefined);
+          setFormPersonalSubTabPreset(undefined);
         }}
         onSave={handleSaveTask}
         editingTask={editingTask}
@@ -2271,6 +2860,8 @@ export default function App() {
         defaultDueDate={formDueDatePreset}
         customCategories={customCategories}
         onAddCustomCategory={handleAddCustomCategory}
+        personalSubTabs={personalSubTabs}
+        defaultPersonalSubTabId={formPersonalSubTabPreset}
       />
 
       {/* Task Detail View Modal */}

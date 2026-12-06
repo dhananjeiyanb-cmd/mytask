@@ -7,6 +7,8 @@ import {
   loadGoogleGsiScript,
   WORKSPACE_SCOPES 
 } from './googleAuthHelper';
+import { ReminderItem } from '../types';
+import { getNextBirthdayDate } from '../utils/reminderUtils';
 
 export const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 
@@ -448,6 +450,176 @@ export const assignTaskToPersonGoogleCalendar = async (
   if (!response.ok) {
     const errText = await response.text();
     throw new Error(`Google Calendar invite failed (${response.status}): ${errText}`);
+  }
+
+  return await response.json();
+};
+
+// Sync a Birthday Reminder (yearly recurring), Special Day (yearly/one-time/multi-day), or General Reminder to Google Calendar
+export const syncReminderToGoogleCalendar = async (
+  token: string,
+  reminder: ReminderItem
+): Promise<CalendarEvent> => {
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const isBirthday = reminder.type === 'BIRTHDAY';
+  const isSpecialDay = reminder.type === 'SPECIAL_DAY';
+
+  const popupMinutes =
+    typeof reminder.popupMinutesBefore === 'number' && Number.isFinite(reminder.popupMinutesBefore)
+      ? Math.max(0, reminder.popupMinutesBefore)
+      : isBirthday || isSpecialDay
+      ? 1440
+      : 30;
+
+  const overrides: Array<{ method: 'popup' | 'email'; minutes: number }> = [
+    { method: 'popup', minutes: popupMinutes }
+  ];
+  if ((isBirthday || isSpecialDay) && popupMinutes >= 1440) {
+    overrides.push({ method: 'popup', minutes: 60 });
+  }
+  if (reminder.sendEmailReminder) {
+    overrides.push({ method: 'email', minutes: popupMinutes });
+  }
+
+  let eventPayload: CalendarEvent;
+
+  if (isBirthday) {
+    const person = (reminder.personName || reminder.title || 'Birthday').trim();
+    const nextBday = getNextBirthdayDate(reminder.date);
+    const descLines: string[] = [];
+    if (reminder.relation?.trim()) descLines.push(`Relation / Role: ${reminder.relation.trim()}`);
+    if (reminder.date) descLines.push(`Date of Birth: ${reminder.date}`);
+    if (reminder.phone?.trim()) descLines.push(`Phone: ${reminder.phone.trim()}`);
+    if (reminder.email?.trim()) descLines.push(`Email: ${reminder.email.trim()}`);
+    if (reminder.notes?.trim()) descLines.push(`Notes / Wishes: ${reminder.notes.trim()}`);
+    descLines.push('Synced from WorkManager Birthday Reminders.');
+
+    const useAllDay = reminder.allDay !== false;
+    if (useAllDay) {
+      eventPayload = {
+        summary: `🎂 Birthday: ${person}`,
+        description: descLines.join('\n'),
+        start: { date: nextBday.nextDate },
+        end: { date: addDaysToDateStr(nextBday.nextDate, 1) },
+        recurrence: ['RRULE:FREQ=YEARLY'],
+        reminders: {
+          useDefault: false,
+          overrides
+        }
+      };
+    } else {
+      const startDt = buildLocalDateTime(nextBday.nextDate, reminder.time || '09:00');
+      const endDt = new Date(startDt.getTime() + 30 * 60 * 1000);
+      eventPayload = {
+        summary: `🎂 Birthday: ${person}`,
+        description: descLines.join('\n'),
+        start: { dateTime: startDt.toISOString(), timeZone },
+        end: { dateTime: endDt.toISOString(), timeZone },
+        recurrence: ['RRULE:FREQ=YEARLY'],
+        reminders: {
+          useDefault: false,
+          overrides
+        }
+      };
+    }
+  } else {
+    const rawStartStr = reminder.date.trim();
+    const rawEnd = (reminder.endDate || rawStartStr).trim();
+    const effectiveEnd = rawEnd >= rawStartStr ? rawEnd : rawStartStr;
+    const daysCount = getInclusiveDaysCount(rawStartStr, effectiveEnd);
+    const isMultiDay = daysCount > 1;
+    const isYearlySingleDay = !isMultiDay && reminder.recurrence === 'YEARLY';
+
+    // For yearly recurring Special Days (e.g. Wedding Anniversary 2018-06-14), start the yearly series on the upcoming occurrence
+    const startStr = isYearlySingleDay ? getNextBirthdayDate(rawStartStr).nextDate : rawStartStr;
+    const endDateForPayload = isMultiDay ? effectiveEnd : startStr;
+    const useAllDay = isSpecialDay ? reminder.allDay !== false || isMultiDay : Boolean(reminder.allDay) || isMultiDay;
+
+    const recurrenceRule =
+      !isMultiDay && reminder.recurrence && reminder.recurrence !== 'NONE'
+        ? [`RRULE:FREQ=${reminder.recurrence}`]
+        : undefined;
+
+    const descLines: string[] = [];
+    if (isSpecialDay && reminder.relation?.trim()) {
+      descLines.push(`Occasion / Category: ${reminder.relation.trim()}`);
+    }
+    if (isSpecialDay && isYearlySingleDay && rawStartStr !== startStr) {
+      descLines.push(`Original Date: ${rawStartStr}`);
+    }
+    if (reminder.notes?.trim()) descLines.push(reminder.notes.trim());
+    descLines.push(
+      isSpecialDay ? 'Synced from WorkManager Special Days.' : 'Synced from WorkManager Reminders.'
+    );
+
+    const summaryPrefix = isSpecialDay ? '⭐ Special Day:' : '🔔 Reminder:';
+
+    if (useAllDay) {
+      eventPayload = {
+        summary: `${summaryPrefix} ${reminder.title.trim()}`,
+        description: descLines.join('\n'),
+        start: { date: startStr },
+        end: { date: addDaysToDateStr(endDateForPayload, 1) },
+        ...(recurrenceRule ? { recurrence: recurrenceRule } : {}),
+        reminders: {
+          useDefault: false,
+          overrides
+        }
+      };
+    } else {
+      const startDt = buildLocalDateTime(startStr, reminder.time || '09:00');
+      const endDt = new Date(startDt.getTime() + 30 * 60 * 1000);
+      eventPayload = {
+        summary: `${summaryPrefix} ${reminder.title.trim()}`,
+        description: descLines.join('\n'),
+        start: { dateTime: startDt.toISOString(), timeZone },
+        end: { dateTime: endDt.toISOString(), timeZone },
+        ...(recurrenceRule ? { recurrence: recurrenceRule } : {}),
+        reminders: {
+          useDefault: false,
+          overrides
+        }
+      };
+    }
+  }
+
+  // If already synced before, try updating the existing Google Calendar event first; fallback to creating a new one if removed
+  if (reminder.googleCalendarEventId) {
+    const patchRes = await fetch(
+      `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(reminder.googleCalendarEventId)}`,
+      {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(eventPayload)
+      }
+    );
+    if (patchRes.ok) {
+      return await patchRes.json();
+    }
+    if (patchRes.status !== 404 && patchRes.status !== 410) {
+      const errText = await patchRes.text();
+      throw new Error(`Failed to update reminder on Google Calendar (${patchRes.status}): ${errText}`);
+    }
+  }
+
+  const response = await fetch(
+    'https://www.googleapis.com/calendar/v3/calendars/primary/events',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(eventPayload)
+    }
+  );
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(`Failed to add reminder to Google Calendar (${response.status}): ${errText}`);
   }
 
   return await response.json();

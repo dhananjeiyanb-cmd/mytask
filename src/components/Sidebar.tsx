@@ -5,6 +5,7 @@ import {
   Calendar,
   Clock,
   FileText,
+  BellRing,
   BarChart3,
   Plus,
   X
@@ -20,6 +21,7 @@ interface SidebarProps {
   selectedCategory?: MainCategory;
   tasks?: Task[];
   meetingsCount?: number;
+  remindersCount?: number;
   activeTimer?: ActiveTimerState | null;
   onQuickAdd?: (categoryPreset?: string) => void;
   onOpenGoogleCalendar?: () => void;
@@ -35,6 +37,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onNavigateView,
   tasks = [],
   meetingsCount = 0,
+  remindersCount = 0,
   activeTimer,
   onQuickAdd = () => {},
   isOpen = false,
@@ -63,6 +66,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'DASHBOARD', label: 'Today Task', icon: Star },
     { id: 'DAILY_WORKING', label: 'Daily Working', icon: Clock, isRecording: Boolean(activeTimer) },
     { id: 'MEETING_NOTES', label: 'Meeting Notes', icon: FileText, count: meetingsCount || undefined },
+    { id: 'REMINDERS', label: 'Reminders', icon: BellRing, count: remindersCount || undefined },
     { id: 'CALENDAR', label: 'Upcoming', icon: Calendar },
     { id: 'REPORTS', label: 'Reports', icon: BarChart3 },
   ];

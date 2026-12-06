@@ -40,7 +40,11 @@ import {
   Priority,
   TaskStatus,
   RecurrencePattern,
-  MomLayoutPreset
+  MomLayoutPreset,
+  ReminderItem,
+  ReminderType,
+  ReminderRecurrence,
+  PersonalSubTab
 } from '../types';
 
 // ============================================================================
@@ -142,6 +146,7 @@ const TASKS_COLLECTION = 'tasks';
 const MEETINGS_COLLECTION = 'meetings';
 const MOM_TEMPLATES_COLLECTION = 'momTemplates';
 const APP_PREFS_COLLECTION = 'appPrefs';
+const REMINDERS_COLLECTION = 'reminders';
 
 const ID_REGEX = /^[a-zA-Z0-9_-]+$/;
 
@@ -191,18 +196,30 @@ export interface AppPrefsRecord {
   } | null;
   assigneeDirectory?: AssigneeContact[];
   customCategories?: CustomCategoryItem[];
+  personalSubTabs?: PersonalSubTab[];
   updatedAt?: string;
 }
+
+const VALID_REMINDER_TYPES = new Set<ReminderType>(['BIRTHDAY', 'SPECIAL_DAY', 'GENERAL']);
+const VALID_REMINDER_RECURRENCES = new Set<ReminderRecurrence>([
+  'YEARLY',
+  'NONE',
+  'DAILY',
+  'WEEKLY',
+  'MONTHLY'
+]);
 
 // Track known server-persisted doc IDs to cleanly dispatch create vs update
 const knownTaskIds = new Set<string>();
 const knownMeetingIds = new Set<string>();
+const knownReminderIds = new Set<string>();
 let knownMomTemplateExists = false;
 let knownAppPrefsExists = false;
 
 export const resetKnownDocumentCache = () => {
   knownTaskIds.clear();
   knownMeetingIds.clear();
+  knownReminderIds.clear();
   knownMomTemplateExists = false;
   knownAppPrefsExists = false;
 };
@@ -346,6 +363,11 @@ const buildTaskPayload = (task: Task, ownerId: string, forUpdate: boolean): Reco
   }
   if (typeof task.googleSyncEmail === 'string') {
     payload.googleSyncEmail = clampStr(task.googleSyncEmail, 320);
+  }
+  if (typeof task.personalSubTabId === 'string') {
+    payload.personalSubTabId = clampStr(task.personalSubTabId, 128);
+  } else if (forUpdate && task.personalSubTabId === undefined) {
+    payload.personalSubTabId = '';
   }
 
   return payload;
@@ -509,6 +531,20 @@ const buildAppPrefsPayload = (
         }))
     : undefined;
 
+  const safePersonalSubTabs = Array.isArray(prefs.personalSubTabs)
+    ? prefs.personalSubTabs
+        .filter((t) => t && typeof t === 'object' && typeof t.id === 'string' && typeof t.name === 'string')
+        .slice(0, 100)
+        .map((t) => ({
+          id: sanitizeId(t.id, 'SUBTAB'),
+          name: clampStr(t.name, 80).trim() || 'Untitled Tab',
+          ...(typeof t.description === 'string' && t.description.trim()
+            ? { description: clampStr(t.description, 160).trim() }
+            : {}),
+          ...(typeof t.createdAt === 'string' ? { createdAt: clampStr(t.createdAt, 64) } : {})
+        }))
+    : undefined;
+
   const payload: Record<string, unknown> = {
     isDarkMode: Boolean(prefs.isDarkMode),
     activeTimer: safeTimer,
@@ -517,12 +553,86 @@ const buildAppPrefsPayload = (
   if (safeCustomCategories) {
     payload.customCategories = safeCustomCategories;
   }
+  if (safePersonalSubTabs) {
+    payload.personalSubTabs = safePersonalSubTabs;
+  }
 
   if (!forUpdate) {
     payload.ownerId = ownerId;
     payload.createdAt = serverTimestamp();
   }
   payload.updatedAt = serverTimestamp();
+
+  return payload;
+};
+
+const buildReminderPayload = (
+  reminder: ReminderItem,
+  ownerId: string,
+  forUpdate: boolean
+): Record<string, unknown> => {
+  const safeId = sanitizeId(reminder.id, 'REM');
+  const type: ReminderType = VALID_REMINDER_TYPES.has(reminder.type) ? reminder.type : 'BIRTHDAY';
+  const recurrence: ReminderRecurrence = VALID_REMINDER_RECURRENCES.has(reminder.recurrence)
+    ? reminder.recurrence
+    : type === 'BIRTHDAY' || type === 'SPECIAL_DAY'
+    ? 'YEARLY'
+    : 'NONE';
+  const personName = typeof reminder.personName === 'string' ? clampStr(reminder.personName, 200).trim() : '';
+  const fallbackTitle = type === 'BIRTHDAY' && personName ? `${personName}'s Birthday` : 'Reminder';
+  const title = clampStr(reminder.title, 300).trim() || fallbackTitle;
+  const date = clampStr(reminder.date, 32).trim() || new Date().toISOString().split('T')[0];
+
+  const payload: Record<string, unknown> = {
+    type,
+    title,
+    date,
+    recurrence
+  };
+
+  if (!forUpdate) {
+    payload.id = safeId;
+    payload.ownerId = ownerId;
+    payload.createdAt = serverTimestamp();
+  }
+  payload.updatedAt = serverTimestamp();
+
+  if (typeof reminder.personName === 'string') payload.personName = clampStr(reminder.personName, 200);
+  if (typeof reminder.relation === 'string') payload.relation = clampStr(reminder.relation, 120);
+  if (typeof reminder.endDate === 'string') payload.endDate = clampStr(reminder.endDate, 32);
+  if (typeof reminder.time === 'string') payload.time = clampStr(reminder.time, 16);
+  if (typeof reminder.allDay === 'boolean') payload.allDay = reminder.allDay;
+  if (typeof reminder.popupMinutesBefore === 'number' && Number.isFinite(reminder.popupMinutesBefore)) {
+    payload.popupMinutesBefore = reminder.popupMinutesBefore;
+  }
+  if (typeof reminder.sendEmailReminder === 'boolean') {
+    payload.sendEmailReminder = reminder.sendEmailReminder;
+  }
+  if (typeof reminder.phone === 'string') payload.phone = clampStr(reminder.phone, 64);
+  if (typeof reminder.email === 'string') payload.email = clampStr(reminder.email, 320);
+  if (typeof reminder.notes === 'string') payload.notes = clampStr(reminder.notes, 5000);
+  if (typeof reminder.isCompleted === 'boolean') payload.isCompleted = reminder.isCompleted;
+  if (typeof reminder.googleCalendarEventId === 'string') {
+    payload.googleCalendarEventId = clampStr(reminder.googleCalendarEventId, 256);
+  }
+  if (typeof reminder.googleCalendarLink === 'string') {
+    payload.googleCalendarLink = clampStr(reminder.googleCalendarLink, 1000);
+  }
+  if (typeof reminder.googleSyncedAt === 'string') {
+    payload.googleSyncedAt = clampStr(reminder.googleSyncedAt, 64);
+  }
+  if (typeof reminder.personalSubTabId === 'string') {
+    payload.personalSubTabId = clampStr(reminder.personalSubTabId, 128);
+  } else if (forUpdate && reminder.personalSubTabId === undefined) {
+    payload.personalSubTabId = '';
+  }
+  if (typeof reminder.createdAt === 'string') {
+    payload.createdAtIso = clampStr(reminder.createdAt, 64);
+  }
+  payload.updatedAtIso =
+    typeof reminder.updatedAt === 'string' && reminder.updatedAt
+      ? clampStr(reminder.updatedAt, 64)
+      : new Date().toISOString();
 
   return payload;
 };
@@ -1031,5 +1141,137 @@ export const saveAppPrefsToDb = async (prefs: AppPrefsRecord): Promise<void> => 
     }
   } catch (error) {
     handleFirestoreError(error, knownAppPrefsExists ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+};
+
+// ============================================================================
+// 11. Birthday & General Reminders Collection CRUD & Real-Time Listener
+// ============================================================================
+const mapDocToReminder = (id: string, data: Record<string, any>): ReminderItem => {
+  const { ownerId: _o, createdAt: _c, updatedAt: _u, createdAtIso, updatedAtIso, ...rest } = data;
+  return {
+    id,
+    ...rest,
+    createdAt: typeof createdAtIso === 'string' ? createdAtIso : new Date().toISOString(),
+    updatedAt: typeof updatedAtIso === 'string' ? updatedAtIso : new Date().toISOString()
+  } as ReminderItem;
+};
+
+export const subscribeToReminders = (
+  uid: string,
+  onUpdate: (reminders: ReminderItem[]) => void,
+  onError?: (err: Error) => void
+) => {
+  const q = query(collection(db, REMINDERS_COLLECTION), where('ownerId', '==', uid));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const reminders: ReminderItem[] = [];
+      knownReminderIds.clear();
+      snapshot.forEach((docSnap) => {
+        knownReminderIds.add(docSnap.id);
+        reminders.push(mapDocToReminder(docSnap.id, docSnap.data()));
+      });
+      onUpdate(reminders);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, REMINDERS_COLLECTION);
+      } catch (structuredErr) {
+        if (onError) onError(structuredErr as Error);
+      }
+    }
+  );
+};
+
+export const fetchAllRemindersOnce = async (uid?: string): Promise<ReminderItem[]> => {
+  const ownerId = uid || getRequiredUid();
+  try {
+    const q = query(collection(db, REMINDERS_COLLECTION), where('ownerId', '==', ownerId));
+    const snapshot = await getDocs(q);
+    const reminders: ReminderItem[] = [];
+    snapshot.forEach((docSnap) => {
+      knownReminderIds.add(docSnap.id);
+      reminders.push(mapDocToReminder(docSnap.id, docSnap.data()));
+    });
+    return reminders;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, REMINDERS_COLLECTION);
+  }
+};
+
+export const saveReminderToDb = async (reminder: ReminderItem): Promise<void> => {
+  if (!reminder.id) return;
+  const ownerId = getRequiredUid();
+  const safeId = sanitizeId(reminder.id, 'REM');
+  const path = `${REMINDERS_COLLECTION}/${safeId}`;
+  const docRef = doc(db, REMINDERS_COLLECTION, safeId);
+
+  try {
+    let exists = knownReminderIds.has(safeId);
+    if (!exists) {
+      const snap = await getDoc(docRef);
+      exists = snap.exists();
+    }
+
+    if (exists) {
+      await updateDoc(docRef, buildReminderPayload({ ...reminder, id: safeId }, ownerId, true));
+      knownReminderIds.add(safeId);
+    } else {
+      await setDoc(docRef, buildReminderPayload({ ...reminder, id: safeId }, ownerId, false));
+      knownReminderIds.add(safeId);
+    }
+  } catch (error) {
+    handleFirestoreError(error, knownReminderIds.has(safeId) ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+};
+
+export const batchSaveRemindersToDb = async (reminders: ReminderItem[]): Promise<number> => {
+  if (!reminders || reminders.length === 0) return 0;
+  const ownerId = getRequiredUid();
+
+  try {
+    const existingReminders = await fetchAllRemindersOnce(ownerId);
+    const existingSet = new Set(existingReminders.map((r) => r.id));
+
+    const BATCH_SIZE = 400;
+    let count = 0;
+
+    for (let i = 0; i < reminders.length; i += BATCH_SIZE) {
+      const chunk = reminders.slice(i, i + BATCH_SIZE);
+      const batch = writeBatch(db);
+      for (const r of chunk) {
+        if (r && r.id) {
+          const safeId = sanitizeId(r.id, 'REM');
+          const docRef = doc(db, REMINDERS_COLLECTION, safeId);
+          if (existingSet.has(safeId)) {
+            batch.update(docRef, buildReminderPayload({ ...r, id: safeId }, ownerId, true));
+          } else {
+            batch.set(docRef, buildReminderPayload({ ...r, id: safeId }, ownerId, false));
+            existingSet.add(safeId);
+          }
+          knownReminderIds.add(safeId);
+          count++;
+        }
+      }
+      await batch.commit();
+    }
+
+    return count;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, REMINDERS_COLLECTION);
+  }
+};
+
+export const deleteReminderFromDb = async (reminderId: string): Promise<void> => {
+  if (!reminderId) return;
+  getRequiredUid();
+  const safeId = sanitizeId(reminderId, 'REM');
+  const path = `${REMINDERS_COLLECTION}/${safeId}`;
+  try {
+    await deleteDoc(doc(db, REMINDERS_COLLECTION, safeId));
+    knownReminderIds.delete(safeId);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 };

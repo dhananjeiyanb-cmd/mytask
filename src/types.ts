@@ -18,6 +18,13 @@ export interface CustomCategoryItem {
   label: string;
 }
 
+export interface PersonalSubTab {
+  id: string;
+  name: string;
+  description?: string;
+  createdAt?: string;
+}
+
 export type SubCategory =
   | 'Academic'
   | 'Lesson Plan'
@@ -262,6 +269,7 @@ export interface Task {
   googleCalendarLink?: string;
   googleTaskId?: string;
   googleSyncEmail?: string;
+  personalSubTabId?: string;
 }
 
 export interface TaskFilterOptions {
@@ -275,11 +283,40 @@ export interface TaskFilterOptions {
   followUpOnly?: boolean;
 }
 
+export type ReminderType = 'BIRTHDAY' | 'SPECIAL_DAY' | 'GENERAL';
+
+export type ReminderRecurrence = 'YEARLY' | 'NONE' | 'DAILY' | 'WEEKLY' | 'MONTHLY';
+
+export interface ReminderItem {
+  id: string;
+  type: ReminderType;
+  title: string;
+  personName?: string;
+  relation?: string;
+  date: string;           // YYYY-MM-DD (birth date for BIRTHDAY, event date for SPECIAL_DAY / GENERAL)
+  endDate?: string;       // Optional YYYY-MM-DD for multi-day SPECIAL_DAY / GENERAL reminders
+  time?: string;          // HH:mm (optional, default 09:00)
+  allDay?: boolean;       // Default true for BIRTHDAY & SPECIAL_DAY
+  recurrence: ReminderRecurrence;
+  popupMinutesBefore?: number;
+  sendEmailReminder?: boolean;
+  phone?: string;
+  email?: string;
+  notes?: string;
+  isCompleted?: boolean;
+  googleCalendarEventId?: string;
+  googleCalendarLink?: string;
+  googleSyncedAt?: string;
+  personalSubTabId?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface NotificationItem {
   id: string;
   taskId: string;
   title: string;
-  type: 'DUE_TODAY' | 'DUE_TOMORROW' | 'OVERDUE' | 'FOLLOW_UP_DUE' | 'REGISTRATION_DEADLINE' | 'EVENT_DATE' | 'PERSONAL';
+  type: 'DUE_TODAY' | 'DUE_TOMORROW' | 'OVERDUE' | 'FOLLOW_UP_DUE' | 'REGISTRATION_DEADLINE' | 'EVENT_DATE' | 'PERSONAL' | 'BIRTHDAY' | 'SPECIAL_DAY' | 'REMINDER';
   message: string;
   timestamp: string;
   isRead: boolean;
@@ -290,6 +327,7 @@ export type ViewMode =
   | 'DASHBOARD'
   | 'DAILY_WORKING'
   | 'MEETING_NOTES'
+  | 'REMINDERS'
   | 'MY_TASKS'
   | 'TOP_PRIORITY'
   | 'DEPARTMENT_WORK'

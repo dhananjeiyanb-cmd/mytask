@@ -106,7 +106,7 @@ service cloud.firestore {
           'placement', 'innovation', 'relatedOrganization', 'relatedEvent',
           'notes', 'attachments', 'workSessions', 'activityLogs', 'recurrence',
           'isArchived', 'googleCalendarEventId', 'googleCalendarLink',
-          'googleTaskId', 'googleSyncEmail', 'createdAt', 'updatedAt'
+          'googleTaskId', 'googleSyncEmail', 'personalSubTabId', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         data.id == taskId &&
@@ -143,6 +143,7 @@ service cloud.firestore {
         isOptionalString(data, 'googleCalendarLink', 1000) &&
         isOptionalString(data, 'googleTaskId', 256) &&
         isOptionalString(data, 'googleSyncEmail', 320) &&
+        isOptionalString(data, 'personalSubTabId', 128) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -230,7 +231,7 @@ service cloud.firestore {
 
     function isValidAppPrefs(data, userId) {
       return data.keys().hasAll(['ownerId', 'isDarkMode', 'assigneeDirectory', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['ownerId', 'isDarkMode', 'activeTimer', 'assigneeDirectory', 'customCategories', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'isDarkMode', 'activeTimer', 'assigneeDirectory', 'customCategories', 'personalSubTabs', 'createdAt', 'updatedAt']) &&
         isValidId(data.ownerId) &&
         data.ownerId == userId &&
         data.ownerId == request.auth.uid &&
@@ -239,6 +240,49 @@ service cloud.firestore {
         data.assigneeDirectory is list && data.assigneeDirectory.size() <= 500 &&
         (data.assigneeDirectory.size() == 0 || data.assigneeDirectory[0] is map) &&
         isOptionalMapList(data, 'customCategories', 100) &&
+        isOptionalMapList(data, 'personalSubTabs', 100) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReminder(data, reminderId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'type', 'title', 'date', 'recurrence',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'type', 'title', 'personName', 'relation',
+          'date', 'endDate', 'time', 'allDay', 'recurrence',
+          'popupMinutesBefore', 'sendEmailReminder', 'phone', 'email',
+          'notes', 'isCompleted', 'googleCalendarEventId',
+          'googleCalendarLink', 'googleSyncedAt', 'personalSubTabId',
+          'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == reminderId &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.type in ['BIRTHDAY', 'SPECIAL_DAY', 'GENERAL'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 300 &&
+        isOptionalString(data, 'personName', 200) &&
+        isOptionalString(data, 'relation', 120) &&
+        data.date is string && data.date.size() >= 4 && data.date.size() <= 32 &&
+        isOptionalString(data, 'endDate', 32) &&
+        isOptionalString(data, 'time', 16) &&
+        isOptionalBool(data, 'allDay') &&
+        data.recurrence in ['YEARLY', 'NONE', 'DAILY', 'WEEKLY', 'MONTHLY'] &&
+        isOptionalNumber(data, 'popupMinutesBefore') &&
+        isOptionalBool(data, 'sendEmailReminder') &&
+        isOptionalString(data, 'phone', 64) &&
+        isOptionalString(data, 'email', 320) &&
+        isOptionalString(data, 'notes', 5000) &&
+        isOptionalBool(data, 'isCompleted') &&
+        isOptionalString(data, 'googleCalendarEventId', 256) &&
+        isOptionalString(data, 'googleCalendarLink', 1000) &&
+        isOptionalString(data, 'googleSyncedAt', 64) &&
+        isOptionalString(data, 'personalSubTabId', 128) &&
+        isOptionalString(data, 'createdAtIso', 64) &&
+        isOptionalString(data, 'updatedAtIso', 64) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -302,7 +346,7 @@ service cloud.firestore {
             'placement', 'innovation', 'relatedOrganization', 'relatedEvent',
             'notes', 'attachments', 'workSessions', 'activityLogs', 'recurrence',
             'isArchived', 'googleCalendarEventId', 'googleCalendarLink',
-            'googleTaskId', 'googleSyncEmail', 'updatedAt'
+            'googleTaskId', 'googleSyncEmail', 'personalSubTabId', 'updatedAt'
           ])
         );
       allow delete: if isVerifiedUser() && isValidId(taskId) && existing().ownerId == request.auth.uid;
@@ -389,12 +433,52 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['assigneeDirectory', 'updatedAt']) ||
           // Action 4: Custom Categories update
           incoming().diff(existing()).affectedKeys().hasOnly(['customCategories', 'updatedAt']) ||
-          // Action 5: Combined preferences update
+          // Action 5: Personal Work Sub-Tabs update
+          incoming().diff(existing()).affectedKeys().hasOnly(['personalSubTabs', 'updatedAt']) ||
+          // Action 6: Combined preferences update
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'isDarkMode', 'activeTimer', 'assigneeDirectory', 'customCategories', 'updatedAt'
+            'isDarkMode', 'activeTimer', 'assigneeDirectory', 'customCategories', 'personalSubTabs', 'updatedAt'
           ])
         );
       allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    // 6. Birthday & General Reminders (Strict Owner PII Isolation)
+    match /reminders/{reminderId} {
+      allow get: if isVerifiedUser() && isValidId(reminderId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() &&
+        isValidId(reminderId) &&
+        isValidReminder(incoming(), reminderId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(reminderId) &&
+        isValidReminder(incoming(), reminderId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Toggle completion state
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'isCompleted', 'updatedAtIso', 'updatedAt'
+          ]) ||
+          // Action 2: Attach Google Calendar sync metadata
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'googleCalendarEventId', 'googleCalendarLink', 'googleSyncedAt',
+            'updatedAtIso', 'updatedAt'
+          ]) ||
+          // Action 3: Full reminder edit
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'type', 'title', 'personName', 'relation', 'date', 'endDate',
+            'time', 'allDay', 'recurrence', 'popupMinutesBefore',
+            'sendEmailReminder', 'phone', 'email', 'notes', 'isCompleted',
+            'googleCalendarEventId', 'googleCalendarLink', 'googleSyncedAt',
+            'personalSubTabId', 'createdAtIso', 'updatedAtIso', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedUser() && isValidId(reminderId) && existing().ownerId == request.auth.uid;
     }
   }
 }

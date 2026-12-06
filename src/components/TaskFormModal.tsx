@@ -32,7 +32,8 @@ import {
   TaskStatus, 
   RecurrencePattern,
   InnovationLevel,
-  CustomCategoryItem
+  CustomCategoryItem,
+  PersonalSubTab
 } from '../types';
 import {
   getTodayFormatted,
@@ -61,6 +62,8 @@ interface TaskFormModalProps {
   defaultDueDate?: string;
   customCategories?: CustomCategoryItem[];
   onAddCustomCategory?: (label: string) => Promise<CustomCategoryItem> | CustomCategoryItem;
+  personalSubTabs?: PersonalSubTab[];
+  defaultPersonalSubTabId?: string;
 }
 
 const DEFAULT_CUSTOM_SUBCATEGORIES: SubCategory[] = [
@@ -83,7 +86,9 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
   presetCategory,
   defaultDueDate,
   customCategories = [],
-  onAddCustomCategory
+  onAddCustomCategory,
+  personalSubTabs = [],
+  defaultPersonalSubTabId
 }) => {
   if (!isOpen) return null;
 
@@ -138,6 +143,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
   const [isAddingCategory, setIsAddingCategory] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [isSavingCategory, setIsSavingCategory] = useState(false);
+  const [personalSubTabId, setPersonalSubTabId] = useState<string>('');
   const [priority, setPriority] = useState<Priority>('MEDIUM');
   const [status, setStatus] = useState<TaskStatus>('PENDING');
   const [assignedTo, setAssignedTo] = useState('');
@@ -400,6 +406,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
       setDescription(currentTask.description || '');
       setCategory(currentTask.category);
       setSubcategory(currentTask.subcategory);
+      setPersonalSubTabId(currentTask.personalSubTabId || '');
       setPriority(currentTask.priority);
       setStatus(currentTask.status);
       setAssignedTo(currentTask.assignedTo || '');
@@ -460,6 +467,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
       const initialCat = currentPreset || 'DEPARTMENT_WORK';
       setCategory(initialCat);
       setSubcategory(categorySubcategoriesMap[initialCat]?.[0] || 'General');
+      setPersonalSubTabId(initialCat === 'PERSONAL_WORK' ? (defaultPersonalSubTabId || '') : '');
       setPriority(initialCat === 'TOP_PRIORITY' ? 'CRITICAL' : 'MEDIUM');
       setStatus('NEW');
       setAssignedTo('');
@@ -636,7 +644,8 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
       attachments: currentTask?.attachments || [],
       activityLogs: initialLogs,
       recurrence,
-      googleSyncEmail: googleUserEmail || undefined
+      googleSyncEmail: googleUserEmail || undefined,
+      personalSubTabId: category === 'PERSONAL_WORK' && personalSubTabId ? personalSubTabId : undefined
     };
 
     // Auto-fix to Google Calendar & Google Tasks if selected
@@ -948,6 +957,27 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                 <option value="YEARLY">Yearly</option>
               </select>
             </div>
+
+            {category === 'PERSONAL_WORK' && personalSubTabs.length > 0 && (
+              <div className="sm:col-span-2 md:col-span-4 pt-3 mt-1 border-t border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row sm:items-center gap-2.5">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 shrink-0">
+                  Personal Sub-Tab:
+                </label>
+                <select
+                  value={personalSubTabId}
+                  onChange={(e) => setPersonalSubTabId(e.target.value)}
+                  className="sm:w-64 px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-medium"
+                >
+                  <option value="">General Personal (No sub-tab)</option>
+                  {personalSubTabs.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.name}
+                      {st.description ? ` (${st.description})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {isAddingCategory && onAddCustomCategory && (
               <div className="sm:col-span-2 md:col-span-4 pt-3 mt-1 border-t border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row sm:items-center gap-2.5">
