@@ -23,7 +23,9 @@ import {
   HabitSubTab,
   ActiveSmartPopup,
   SnoozedReminderItem,
-  UnifiedNotificationLog
+  UnifiedNotificationLog,
+  WhatsAppBirthdayConfig,
+  WhatsAppDeliveryLog
 } from './types';
 import { isLegacyDummyTask } from './data/initialTasks';
 import { 
@@ -36,6 +38,14 @@ import {
   getCategoryLabel
 } from './utils/taskUtils';
 import { generateReminderNotifications } from './utils/reminderUtils';
+import {
+  DEFAULT_WHATSAPP_BIRTHDAY_CONFIG,
+  WhatsAppServerStatus,
+  fetchWhatsAppServerStatus,
+  getEffectiveWhatsAppNumber,
+  normalizeWhatsAppConfig,
+  syncWhatsAppBirthdaySchedule
+} from './utils/whatsappBirthdayUtils';
 import { DEFAULT_MOM_TEMPLATE } from './utils/momUtils';
 import {
   subscribeToAuthState,
@@ -147,6 +157,7 @@ const HABIT_LOGS_STORAGE_KEY = 'exec_portal_habit_logs_v1';
 const WATER_LOGS_STORAGE_KEY = 'exec_portal_water_logs_v1';
 const DAILY_ROUTINES_STORAGE_KEY = 'exec_portal_daily_routines_v1';
 const HABIT_SETTINGS_STORAGE_KEY = 'exec_portal_habit_settings_v1';
+const WHATSAPP_BIRTHDAY_CONFIG_STORAGE_KEY = 'exec_portal_whatsapp_birthday_config_v1';
 
 interface PendingSyncQueue {
   tasks: Record<string, Task>;
@@ -274,6 +285,21 @@ export default function App() {
     return [];
   });
 
+  const [whatsappBirthdayConfig, setWhatsappBirthdayConfig] = useState<WhatsAppBirthdayConfig>(
+    () => {
+      try {
+        const cached = localStorage.getItem(WHATSAPP_BIRTHDAY_CONFIG_STORAGE_KEY);
+        if (cached) {
+          return normalizeWhatsAppConfig(JSON.parse(cached));
+        }
+      } catch {}
+      return DEFAULT_WHATSAPP_BIRTHDAY_CONFIG;
+    }
+  );
+  const [whatsappServerStatus, setWhatsappServerStatus] = useState<WhatsAppServerStatus | null>(
+    null
+  );
+
   // 1c. Habit Tracker, Water Reminder, Daily Routine & Smart Notification State
   const [habits, setHabits] = useState<HabitItem[]>(() => {
     try {
@@ -367,6 +393,7 @@ export default function App() {
   const meetingsRef = useRef<MeetingNote[]>(meetings);
   const remindersRef = useRef<ReminderItem[]>(reminders);
   const personalSubTabsRef = useRef<PersonalSubTab[]>(personalSubTabs);
+  const whatsappBirthdayConfigRef = useRef<WhatsAppBirthdayConfig>(whatsappBirthdayConfig);
   const momTemplateRef = useRef<MomTemplateConfig>(momTemplate);
   const assigneeDirectoryRef = useRef<AssigneeContact[]>(assigneeDirectory);
   const customCategoriesRef = useRef<CustomCategoryItem[]>(customCategories);
@@ -389,6 +416,16 @@ export default function App() {
       localStorage.setItem(PERSONAL_SUBTABS_STORAGE_KEY, JSON.stringify(personalSubTabs));
     } catch {}
   }, [personalSubTabs]);
+
+  useEffect(() => {
+    whatsappBirthdayConfigRef.current = whatsappBirthdayConfig;
+    try {
+      localStorage.setItem(
+        WHATSAPP_BIRTHDAY_CONFIG_STORAGE_KEY,
+        JSON.stringify(whatsappBirthdayConfig)
+      );
+    } catch {}
+  }, [whatsappBirthdayConfig]);
 
   useEffect(() => {
     momTemplateRef.current = momTemplate;
@@ -623,7 +660,8 @@ export default function App() {
     const mergedPrefs: AppPrefsRecord = {
       ...prefs,
       customCategories: prefs.customCategories ?? customCategoriesRef.current,
-      personalSubTabs: prefs.personalSubTabs ?? personalSubTabsRef.current
+      personalSubTabs: prefs.personalSubTabs ?? personalSubTabsRef.current,
+      whatsappBirthdayConfig: prefs.whatsappBirthdayConfig ?? whatsappBirthdayConfigRef.current
     };
     if (authUserRef.current) {
       try {
@@ -791,6 +829,7 @@ export default function App() {
     const localAssigneesSnapshot = [...assigneeDirectoryRef.current];
     const localCustomCategoriesSnapshot = [...customCategoriesRef.current];
     const localPersonalSubTabsSnapshot = [...personalSubTabsRef.current];
+    const localWhatsappConfigSnapshot = { ...whatsappBirthdayConfigRef.current };
 
     // 1. Upsert user profile & auto-save any existing local data into Firebase once per sign-in
     const syncLocalDataToFirebaseOnce = async () => {
@@ -950,6 +989,9 @@ export default function App() {
             if (Array.isArray(fetchedPrefs.personalSubTabs)) {
               setPersonalSubTabs(fetchedPrefs.personalSubTabs);
             }
+            if (fetchedPrefs.whatsappBirthdayConfig) {
+              setWhatsappBirthdayConfig(normalizeWhatsAppConfig(fetchedPrefs.whatsappBirthdayConfig));
+            }
           } else if (!prefsInitialized) {
             prefsInitialized = true;
             void saveAppPrefsToDb({
@@ -957,7 +999,8 @@ export default function App() {
               activeTimer,
               assigneeDirectory: localAssigneesSnapshot,
               customCategories: localCustomCategoriesSnapshot,
-              personalSubTabs: localPersonalSubTabsSnapshot
+              personalSubTabs: localPersonalSubTabsSnapshot,
+              whatsappBirthdayConfig: localWhatsappConfigSnapshot
             }).catch(() => {});
           }
         },
@@ -1013,6 +1056,43 @@ export default function App() {
       unsubHabitSettings?.();
     };
   }, [isAuthReady, authUser]);
+
+  // Sync WhatsApp Birthday Auto-Wish schedule & status to backend server whenever user, config, or birthdays change
+  useEffect(() => {
+    if (!isAuthReady || !authUser) {
+      setWhatsappServerStatus(null);
+      return;
+    }
+
+    let cancelled = false;
+    void fetchWhatsAppServerStatus().then((status) => {
+      if (!cancelled && status) {
+        setWhatsappServerStatus(status);
+      }
+    });
+
+    const timer = window.setTimeout(() => {
+      void syncWhatsAppBirthdaySchedule(
+        {
+          ...whatsappBirthdayConfigRef.current,
+          timezone:
+            whatsappBirthdayConfigRef.current.timezone ||
+            habitSettingsRef.current.timezone ||
+            'Asia/Kolkata'
+        },
+        remindersRef.current
+      ).then((status) => {
+        if (!cancelled && status) {
+          setWhatsappServerStatus(status);
+        }
+      });
+    }, 600);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isAuthReady, authUser, whatsappBirthdayConfig, reminders, habitSettings.timezone]);
 
   // 2. Navigation & View State
   const [currentView, setCurrentView] = useState<ViewMode>('DASHBOARD');
@@ -1491,7 +1571,14 @@ export default function App() {
       const meetingCount = meetings.length > 0 ? await batchSaveMeetingsToDb(meetings) : 0;
       const reminderCount = reminders.length > 0 ? await batchSaveRemindersToDb(reminders) : 0;
       await saveMomTemplateToDb(momTemplate);
-      await saveAppPrefsToDb({ isDarkMode, activeTimer, assigneeDirectory, customCategories, personalSubTabs });
+      await saveAppPrefsToDb({
+        isDarkMode,
+        activeTimer,
+        assigneeDirectory,
+        customCategories,
+        personalSubTabs,
+        whatsappBirthdayConfig
+      });
 
       if (isMysqlConnectedRef.current) {
         await syncAllToMysqlApi({
@@ -2440,6 +2527,92 @@ export default function App() {
   };
 
   // =========================================================================
+  // WhatsApp Birthday Auto-Wish Config & Delivery Log Handlers
+  // =========================================================================
+  const handleSaveWhatsAppConfig = async (nextConfig: WhatsAppBirthdayConfig) => {
+    const normalized = normalizeWhatsAppConfig({
+      ...nextConfig,
+      updatedAt: new Date().toISOString()
+    });
+    whatsappBirthdayConfigRef.current = normalized;
+    setWhatsappBirthdayConfig(normalized);
+
+    await persistAppPrefsAuto({
+      isDarkMode,
+      activeTimer,
+      assigneeDirectory: assigneeDirectoryRef.current,
+      customCategories: customCategoriesRef.current,
+      personalSubTabs: personalSubTabsRef.current,
+      whatsappBirthdayConfig: normalized
+    });
+
+    if (authUserRef.current) {
+      const status = await syncWhatsAppBirthdaySchedule(
+        {
+          ...normalized,
+          timezone: normalized.timezone || habitSettingsRef.current.timezone || 'Asia/Kolkata'
+        },
+        remindersRef.current
+      );
+      if (status) {
+        setWhatsappServerStatus(status);
+      }
+    }
+  };
+
+  const handleRecordWhatsAppWish = async (
+    reminder: ReminderItem,
+    provider: 'WHATSAPP_CLOUD_API' | 'WA_ME_LINK',
+    message: string,
+    status: 'SENT' | 'OPENED_WEB' | 'FAILED',
+    error?: string
+  ) => {
+    const nowIso = new Date().toISOString();
+    const currentYear = new Date().getFullYear();
+
+    if (status === 'SENT' || status === 'OPENED_WEB') {
+      const updatedReminder: ReminderItem = {
+        ...reminder,
+        lastWhatsappSentYear: currentYear,
+        lastWhatsappSentAt: nowIso,
+        updatedAt: nowIso
+      };
+      setReminders((prev) => prev.map((r) => (r.id === reminder.id ? updatedReminder : r)));
+      void persistReminderAuto(updatedReminder).catch(() => {});
+    }
+
+    const logEntry: WhatsAppDeliveryLog = {
+      id: `wa_log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      reminderId: reminder.id,
+      personName: reminder.personName || reminder.title,
+      recipientNumber: getEffectiveWhatsAppNumber(reminder),
+      year: currentYear,
+      message: message.slice(0, 600),
+      provider,
+      status,
+      error: error ? error.slice(0, 240) : undefined,
+      sentAtIso: nowIso
+    };
+
+    const currentCfg = whatsappBirthdayConfigRef.current;
+    const nextConfig: WhatsAppBirthdayConfig = {
+      ...currentCfg,
+      deliveryLogs: [logEntry, ...(currentCfg.deliveryLogs || [])].slice(0, 100),
+      updatedAt: nowIso
+    };
+    whatsappBirthdayConfigRef.current = nextConfig;
+    setWhatsappBirthdayConfig(nextConfig);
+    void persistAppPrefsAuto({
+      isDarkMode,
+      activeTimer,
+      assigneeDirectory: assigneeDirectoryRef.current,
+      customCategories: customCategoriesRef.current,
+      personalSubTabs: personalSubTabsRef.current,
+      whatsappBirthdayConfig: nextConfig
+    });
+  };
+
+  // =========================================================================
   // Birthday & General Reminders Handlers (Firebase + Google Calendar Sync)
   // =========================================================================
   const handleSyncReminderToGoogleCalendar = async (
@@ -3382,6 +3555,10 @@ export default function App() {
           <RemindersView
             reminders={reminders}
             personalSubTabs={personalSubTabs}
+            whatsappConfig={whatsappBirthdayConfig}
+            whatsappServerStatus={whatsappServerStatus}
+            onSaveWhatsAppConfig={handleSaveWhatsAppConfig}
+            onRecordWhatsAppWish={handleRecordWhatsAppWish}
             onSaveReminder={handleSaveReminder}
             onBulkImportReminders={handleBulkImportReminders}
             onDeleteReminder={handleDeleteReminder}

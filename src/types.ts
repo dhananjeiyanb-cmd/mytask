@@ -312,6 +312,10 @@ export interface ReminderItem {
   popupMinutesBefore?: number;
   sendEmailReminder?: boolean;
   phone?: string;
+  whatsappNumber?: string;      // Dedicated WhatsApp number (with country code, e.g., +91 9876543210)
+  whatsappAutoSend?: boolean;   // Automatically send birthday wish via WhatsApp on birthday
+  lastWhatsappSentYear?: number;// Year of last sent WhatsApp birthday wish (prevents duplicate sends)
+  lastWhatsappSentAt?: string;  // ISO timestamp of last sent WhatsApp wish
   email?: string;
   notes?: string;
   isCompleted?: boolean;
@@ -320,6 +324,39 @@ export interface ReminderItem {
   googleSyncedAt?: string;
   personalSubTabId?: string;
   createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface WhatsAppBirthdayTemplate {
+  id: string;
+  name: string;
+  body: string; // Supports {{name}}, {{relation}}, {{age}}, {{sender}}
+  isDefault?: boolean;
+}
+
+export interface WhatsAppDeliveryLog {
+  id: string;
+  reminderId: string;
+  personName: string;
+  recipientNumber: string;
+  year: number;
+  message: string;
+  status: 'SENT' | 'OPENED_WEB' | 'FAILED';
+  provider: 'WHATSAPP_CLOUD_API' | 'WA_ME_LINK';
+  sentAtIso: string;
+  error?: string;
+}
+
+export interface WhatsAppBirthdayConfig {
+  enabled: boolean;
+  senderWhatsAppNumber: string; // User's fixed WhatsApp sender number
+  senderName: string;           // Display name used in {{sender}}
+  defaultCountryCode: string;   // Default '91'
+  sendTime: string;             // HH:mm daily auto-send time (default '09:00')
+  timezone: string;             // Default 'Asia/Kolkata'
+  activeTemplateId: string;
+  templates: WhatsAppBirthdayTemplate[];
+  deliveryLogs?: WhatsAppDeliveryLog[];
   updatedAt?: string;
 }
 

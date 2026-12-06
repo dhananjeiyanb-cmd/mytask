@@ -19,9 +19,17 @@ import {
   Clock,
   Star,
   Upload,
-  Receipt
+  Receipt,
+  MessageCircle,
+  Send
 } from 'lucide-react';
-import { ReminderItem, ReminderRecurrence, ReminderType, PersonalSubTab } from '../types';
+import {
+  ReminderItem,
+  ReminderRecurrence,
+  ReminderType,
+  PersonalSubTab,
+  WhatsAppBirthdayConfig
+} from '../types';
 import {
   getLocalTodayDateStr,
   getNextBirthdayDate,
@@ -31,6 +39,15 @@ import {
   REMINDER_RECURRENCE_LABELS,
   REMINDER_RECURRENCE_SHORT_LABELS
 } from '../utils/reminderUtils';
+import {
+  WhatsAppServerStatus,
+  buildWhatsAppDirectUrl,
+  formatWhatsAppDisplay,
+  getEffectiveWhatsAppNumber,
+  renderBirthdayMessage,
+  renderBirthdayMessageForReminder,
+  sendWhatsAppBirthdayNowApi
+} from '../utils/whatsappBirthdayUtils';
 import {
   initCalendarAuth,
   googleSignInForCalendar,
@@ -42,10 +59,21 @@ import {
   BulkImportOptions,
   BulkImportResult
 } from './BulkRemindersUploadModal';
+import { WhatsAppBirthdayModal } from './WhatsAppBirthdayModal';
 
 interface RemindersViewProps {
   reminders: ReminderItem[];
   personalSubTabs?: PersonalSubTab[];
+  whatsappConfig: WhatsAppBirthdayConfig;
+  whatsappServerStatus: WhatsAppServerStatus | null;
+  onSaveWhatsAppConfig: (next: WhatsAppBirthdayConfig) => Promise<void>;
+  onRecordWhatsAppWish: (
+    reminder: ReminderItem,
+    provider: 'WHATSAPP_CLOUD_API' | 'WA_ME_LINK',
+    message: string,
+    status: 'SENT' | 'OPENED_WEB' | 'FAILED',
+    error?: string
+  ) => Promise<void>;
   onSaveReminder: (
     reminder: ReminderItem,
     options?: { syncToGoogleCalendar?: boolean; googleToken?: string }
@@ -63,7 +91,8 @@ interface RemindersViewProps {
   onShowToast: (message: string, type: 'success' | 'info' | 'error') => void;
 }
 
-type FilterTab = 'ALL' | 'BILL' | 'SPECIAL_DAY' | 'BIRTHDAY' | 'GENERAL' | 'SYNCED';
+type FilterTab = 'TODAY_UPCOMING' | 'BILL' | 'SPECIAL_DAY' | 'BIRTHDAY' | 'GENERAL' | 'SYNCED';
+type UpcomingWindow = 0 | 7 | 15 | 30;
 
 const LEAD_TIME_OPTIONS = [
   { value: 0, label: 'At event time' },
@@ -105,6 +134,10 @@ const RECURRENCE_SELECT_OPTIONS: Array<{ value: ReminderRecurrence; label: strin
 export const RemindersView: React.FC<RemindersViewProps> = ({
   reminders,
   personalSubTabs = [],
+  whatsappConfig,
+  whatsappServerStatus,
+  onSaveWhatsAppConfig,
+  onRecordWhatsAppWish,
   onSaveReminder,
   onBulkImportReminders,
   onDeleteReminder,
@@ -112,15 +145,18 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
   onSyncReminderToGoogleCalendar,
   onShowToast
 }) => {
-  const [activeTab, setActiveTab] = useState<FilterTab>('ALL');
+  const [activeTab, setActiveTab] = useState<FilterTab>('TODAY_UPCOMING');
+  const [upcomingWindow, setUpcomingWindow] = useState<UpcomingWindow>(7);
   const [searchQuery, setSearchQuery] = useState('');
   const [googleEmail, setGoogleEmail] = useState<string | null>(null);
   const [googleToken, setGoogleToken] = useState<string | null>(() => getCachedAccessToken());
   const [isConnectingGoogle, setIsConnectingGoogle] = useState(false);
   const [syncingIds, setSyncingIds] = useState<Record<string, boolean>>({});
+  const [sendingWhatsappIds, setSendingWhatsappIds] = useState<Record<string, boolean>>({});
   const [isSyncingAll, setIsSyncingAll] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
+  const [isWhatsAppModalOpen, setIsWhatsAppModalOpen] = useState(false);
 
   // Composer Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -140,6 +176,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
   const [formPopupMinutes, setFormPopupMinutes] = useState<number>(1440);
   const [formEmailReminder, setFormEmailReminder] = useState<boolean>(false);
   const [formPhone, setFormPhone] = useState('');
+  const [formWhatsappAutoSend, setFormWhatsappAutoSend] = useState<boolean>(true);
   const [formEmail, setFormEmail] = useState('');
   const [formNotes, setFormNotes] = useState('');
   const [formPersonalSubTabId, setFormPersonalSubTabId] = useState('');
@@ -208,6 +245,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
     setFormPopupMinutes(isCelebration || isBill ? 1440 : 30);
     setFormEmailReminder(false);
     setFormPhone('');
+    setFormWhatsappAutoSend(true);
     setFormEmail('');
     setFormNotes('');
     setFormPersonalSubTabId('');
@@ -239,7 +277,8 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
         : 30
     );
     setFormEmailReminder(Boolean(item.sendEmailReminder));
-    setFormPhone(item.phone || '');
+    setFormPhone(item.whatsappNumber || item.phone || '');
+    setFormWhatsappAutoSend(item.whatsappAutoSend !== false);
     setFormEmail(item.email || '');
     setFormNotes(item.notes || '');
     setFormPersonalSubTabId(item.personalSubTabId || '');
@@ -341,6 +380,11 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
         popupMinutesBefore: formPopupMinutes,
         sendEmailReminder: formEmailReminder,
         phone: formType === 'BIRTHDAY' ? formPhone.trim() || undefined : undefined,
+        whatsappNumber: formType === 'BIRTHDAY' ? formPhone.trim() || undefined : undefined,
+        whatsappAutoSend:
+          formType === 'BIRTHDAY' && formPhone.trim() ? formWhatsappAutoSend : undefined,
+        lastWhatsappSentYear: editingReminder?.lastWhatsappSentYear,
+        lastWhatsappSentAt: editingReminder?.lastWhatsappSentAt,
         email: formType === 'BIRTHDAY' ? formEmail.trim() || undefined : undefined,
         notes: formNotes.trim() || undefined,
         isCompleted: editingReminder?.isCompleted || false,
@@ -375,6 +419,47 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
     }
   };
 
+  const handleSendWhatsAppWishNow = async (item: ReminderItem) => {
+    const rawNumber = getEffectiveWhatsAppNumber(item);
+    if (!rawNumber) {
+      onShowToast('Add a WhatsApp number for this person first.', 'error');
+      return;
+    }
+    const renderedMsg = renderBirthdayMessageForReminder(item, whatsappConfig);
+    setSendingWhatsappIds((prev) => ({ ...prev, [item.id]: true }));
+    try {
+      const result = await sendWhatsAppBirthdayNowApi({
+        recipientNumber: rawNumber,
+        defaultCountryCode: whatsappConfig.defaultCountryCode,
+        message: renderedMsg,
+        personName: item.personName || item.title,
+        reminderId: item.id
+      });
+      if (result.success) {
+        await onRecordWhatsAppWish(item, 'WHATSAPP_CLOUD_API', renderedMsg, 'SENT');
+        onShowToast(
+          `Birthday wish sent on WhatsApp to ${item.personName || item.title}!`,
+          'success'
+        );
+      } else {
+        await onRecordWhatsAppWish(
+          item,
+          'WHATSAPP_CLOUD_API',
+          renderedMsg,
+          'FAILED',
+          result.error || 'Delivery failed'
+        );
+        onShowToast(
+          result.error ||
+            'Cloud API not configured yet — use the Open WhatsApp link to send immediately.',
+          'info'
+        );
+      }
+    } finally {
+      setSendingWhatsappIds((prev) => ({ ...prev, [item.id]: false }));
+    }
+  };
+
   const enrichedReminders = useMemo(() => {
     const todayStr = getLocalTodayDateStr();
     return reminders.map((item) => ({
@@ -404,17 +489,37 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
         r.info.isToday
     );
 
+    const todayCount = enrichedReminders.filter(
+      (r) => !r.item.isCompleted && r.info.isToday
+    ).length;
+    const todayAndUpcomingCount = enrichedReminders.filter(
+      (r) => !r.item.isCompleted && r.info.daysUntil >= 0 && r.info.daysUntil <= upcomingWindow
+    ).length;
+    const upcoming30DaysCount = enrichedReminders.filter(
+      (r) => !r.item.isCompleted && r.info.daysUntil >= 0 && r.info.daysUntil <= 30
+    ).length;
+
+    const birthdaysWithWhatsappCount = enrichedReminders.filter(
+      (r) => r.item.type === 'BIRTHDAY' && Boolean(getEffectiveWhatsAppNumber(r.item))
+    ).length;
+
     return {
       totalBills,
       totalBirthdays,
+      birthdaysWithWhatsappCount,
       totalSpecialDays,
       totalGeneral,
+      todayCount,
+      todayAndUpcomingCount,
+      upcoming30DaysCount,
       upcoming7Days,
       syncedCount,
       unsyncedList,
       todayCelebrations
     };
-  }, [enrichedReminders]);
+  }, [enrichedReminders, upcomingWindow]);
+
+  const currentYear = new Date().getFullYear();
 
   const handleSyncAllUnsynced = async () => {
     if (stats.unsyncedList.length === 0) return;
@@ -441,7 +546,11 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
   const filteredReminders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return enrichedReminders
-      .filter(({ item }) => {
+      .filter(({ item, info }) => {
+        if (activeTab === 'TODAY_UPCOMING') {
+          if (item.isCompleted) return false;
+          if (info.daysUntil < 0 || info.daysUntil > upcomingWindow) return false;
+        }
         if (activeTab === 'BILL' && item.type !== 'BILL') return false;
         if (activeTab === 'BIRTHDAY' && item.type !== 'BIRTHDAY') return false;
         if (activeTab === 'SPECIAL_DAY' && item.type !== 'SPECIAL_DAY') return false;
@@ -458,6 +567,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
           item.notes,
           item.email,
           item.phone,
+          item.whatsappNumber,
           item.date,
           REMINDER_RECURRENCE_LABELS[item.recurrence]
         ]
@@ -480,7 +590,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
         }
         return a.item.title.localeCompare(b.item.title);
       });
-  }, [enrichedReminders, activeTab, searchQuery]);
+  }, [enrichedReminders, activeTab, upcomingWindow, searchQuery]);
 
   const birthdayPreview = useMemo(() => {
     if (formType !== 'BIRTHDAY' || !formDate) return null;
@@ -522,6 +632,14 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            onClick={() => setIsWhatsAppModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <MessageCircle className="w-3.5 h-3.5" />
+            WhatsApp Auto-Wish
+          </button>
+
           <button
             onClick={() => openCreateModal('BILL')}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
@@ -620,6 +738,47 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
         </div>
       </div>
 
+      {/* WhatsApp Birthday Auto-Wish Status Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-2.5 px-4 rounded-xl border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <MessageCircle
+            className={`w-4 h-4 shrink-0 ${
+              whatsappConfig.enabled
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : 'text-slate-400'
+            }`}
+          />
+          <div className="text-xs text-slate-700 dark:text-slate-300 truncate">
+            <span className="font-semibold text-slate-900 dark:text-white">
+              WhatsApp Birthday Wishes:
+            </span>{' '}
+            <span className="tabular-nums">
+              {stats.birthdaysWithWhatsappCount}/{stats.totalBirthdays} birthdays with WhatsApp number
+            </span>
+            {whatsappConfig.senderWhatsAppNumber ? (
+              <span className="text-slate-500 dark:text-slate-400">
+                {' '}· From {formatWhatsAppDisplay(whatsappConfig.senderWhatsAppNumber, whatsappConfig.defaultCountryCode)}
+              </span>
+            ) : null}
+            <span className="text-slate-500 dark:text-slate-400">
+              {' '}·{' '}
+              {whatsappServerStatus?.cloudApiConfigured && whatsappConfig.enabled
+                ? `Auto-sends daily at ${whatsappConfig.sendTime}`
+                : whatsappConfig.enabled
+                ? `Scheduled ${whatsappConfig.sendTime} (1-click ready)`
+                : 'Manual 1-click mode'}
+            </span>
+          </div>
+        </div>
+        <button
+          onClick={() => setIsWhatsAppModalOpen(true)}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+        >
+          <MessageCircle className="w-3.5 h-3.5" />
+          Templates &amp; Sender Setup
+        </button>
+      </div>
+
       {/* Today's Due Bills, Celebrations & Special Days Spotlight */}
       {stats.todayCelebrations.length > 0 && (
         <div className="rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/25 px-4 py-3.5">
@@ -633,6 +792,20 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
             {stats.todayCelebrations.map(({ item, info }) => {
               const isBday = item.type === 'BIRTHDAY';
               const isBill = item.type === 'BILL';
+              const effectiveWa = isBday ? getEffectiveWhatsAppNumber(item) : '';
+              const renderedWish = isBday
+                ? renderBirthdayMessageForReminder(item, whatsappConfig)
+                : '';
+              const waUrl = effectiveWa
+                ? buildWhatsAppDirectUrl(
+                    effectiveWa,
+                    renderedWish,
+                    whatsappConfig.defaultCountryCode
+                  )
+                : '';
+              const wishedThisYear = isBday && item.lastWhatsappSentYear === currentYear;
+              const isSendingWa = Boolean(sendingWhatsappIds[item.id]);
+
               return (
                 <div
                   key={item.id}
@@ -647,18 +820,23 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                       <Star className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                     )}
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                        {isBday ? item.personName || item.title : item.title}
+                      <p className="text-sm font-semibold text-slate-900 dark:text-white flex items-center flex-wrap gap-2">
+                        <span>{isBday ? item.personName || item.title : item.title}</span>
                         {isBill && item.amount ? (
-                          <span className="ml-2 text-xs font-semibold text-teal-700 dark:text-teal-300 tabular-nums">
+                          <span className="text-xs font-semibold text-teal-700 dark:text-teal-300 tabular-nums">
                             {item.amount}
                           </span>
                         ) : null}
                         {isBday && info.turningAge ? (
-                          <span className="ml-2 text-xs font-medium text-amber-700 dark:text-amber-300 tabular-nums">
+                          <span className="text-xs font-medium text-amber-700 dark:text-amber-300 tabular-nums">
                             Turning {info.turningAge}
                           </span>
                         ) : null}
+                        {wishedThisYear && (
+                          <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                            · Wished {currentYear}
+                          </span>
+                        )}
                       </p>
                       <p className="text-xs text-slate-600 dark:text-slate-400">
                         {isBill
@@ -675,14 +853,43 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-3 text-xs">
-                    {item.phone && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    {isBday && effectiveWa && whatsappServerStatus?.cloudApiConfigured && (
+                      <button
+                        type="button"
+                        disabled={isSendingWa}
+                        onClick={() => void handleSendWhatsAppWishNow(item)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                      >
+                        {isSendingWa ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Send className="w-3.5 h-3.5" />
+                        )}
+                        {wishedThisYear ? 'Resend Auto-Wish' : 'Send Auto-Wish'}
+                      </button>
+                    )}
+                    {isBday && waUrl && (
                       <a
-                        href={`tel:${item.phone}`}
+                        href={waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() =>
+                          void onRecordWhatsAppWish(item, 'WA_ME_LINK', renderedWish, 'OPENED_WEB')
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-xs font-semibold transition-colors whitespace-nowrap"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        Wish on WhatsApp
+                      </a>
+                    )}
+                    {effectiveWa && (
+                      <a
+                        href={`tel:${effectiveWa}`}
                         className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-200 hover:text-[#6C47FF] font-medium"
                       >
                         <Phone className="w-3.5 h-3.5" />
-                        {item.phone}
+                        {formatWhatsAppDisplay(effectiveWa, whatsappConfig.defaultCountryCode)}
                       </a>
                     )}
                     {item.email && (
@@ -691,7 +898,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                         className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-200 hover:text-[#6C47FF] font-medium"
                       >
                         <Mail className="w-3.5 h-3.5" />
-                        Wish via Email
+                        Email
                       </a>
                     )}
                   </div>
@@ -748,52 +955,98 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
       </div>
 
       {/* Underline Filter Tabs & Search */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800">
-        <div className="flex items-center gap-5 overflow-x-auto">
-          {(
-            [
-              { id: 'ALL', label: 'All', count: reminders.length },
-              { id: 'BILL', label: 'Bills (Phone, EB, LIC)', count: stats.totalBills },
-              { id: 'SPECIAL_DAY', label: 'Special Days', count: stats.totalSpecialDays },
-              { id: 'BIRTHDAY', label: 'Birthdays', count: stats.totalBirthdays },
-              {
-                id: 'GENERAL',
-                label: 'General',
-                count: reminders.filter((r) => r.type === 'GENERAL').length
-              },
-              { id: 'SYNCED', label: 'Google Calendar', count: stats.syncedCount }
-            ] as Array<{ id: FilterTab; label: string; count: number }>
-          ).map((tab) => {
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`pb-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
-                  isActive
-                    ? 'border-[#6C47FF] text-[#6C47FF] dark:text-indigo-400'
-                    : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
-              >
-                {tab.label}
-                <span className="ml-1.5 text-[11px] font-normal text-slate-400 tabular-nums">
-                  {tab.count}
-                </span>
-              </button>
-            );
-          })}
+      <div className="space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800">
+          <div className="flex items-center gap-5 overflow-x-auto">
+            {(
+              [
+                {
+                  id: 'TODAY_UPCOMING',
+                  label: 'Today & Upcoming',
+                  count: stats.todayAndUpcomingCount
+                },
+                { id: 'BILL', label: 'Bills (Phone, EB, LIC)', count: stats.totalBills },
+                { id: 'SPECIAL_DAY', label: 'Special Days', count: stats.totalSpecialDays },
+                { id: 'BIRTHDAY', label: 'Birthdays', count: stats.totalBirthdays },
+                {
+                  id: 'GENERAL',
+                  label: 'General',
+                  count: reminders.filter((r) => r.type === 'GENERAL').length
+                },
+                { id: 'SYNCED', label: 'Google Calendar', count: stats.syncedCount }
+              ] as Array<{ id: FilterTab; label: string; count: number }>
+            ).map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`pb-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                    isActive
+                      ? 'border-[#6C47FF] text-[#6C47FF] dark:text-indigo-400'
+                      : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                  <span className="ml-1.5 text-[11px] font-normal text-slate-400 tabular-nums">
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="relative pb-2 sm:pb-2.5 w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search name, note, relation..."
+              className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#6C47FF]"
+            />
+          </div>
         </div>
 
-        <div className="relative pb-2 sm:pb-2.5 w-full sm:w-64">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search name, note, relation..."
-            className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#6C47FF]"
-          />
-        </div>
+        {/* Today / Upcoming Window Selector (Shown on Today & Upcoming tab) */}
+        {activeTab === 'TODAY_UPCOMING' && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+              <span>Showing</span>
+              <span className="font-semibold text-slate-800 dark:text-slate-200">
+                {upcomingWindow === 0
+                  ? "Today's reminders only"
+                  : `Today & next ${upcomingWindow} days`}
+              </span>
+              <span className="tabular-nums text-slate-400">
+                ({stats.todayCount} today · {Math.max(0, stats.todayAndUpcomingCount - stats.todayCount)} upcoming)
+              </span>
+            </div>
+            <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-0.5">
+              {(
+                [
+                  { days: 0, label: 'Today' },
+                  { days: 7, label: 'Next 7 Days' },
+                  { days: 15, label: 'Next 15 Days' },
+                  { days: 30, label: 'Next 30 Days' }
+                ] as Array<{ days: UpcomingWindow; label: string }>
+              ).map((opt) => (
+                <button
+                  key={opt.days}
+                  type="button"
+                  onClick={() => setUpcomingWindow(opt.days)}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    upcomingWindow === opt.days
+                      ? 'bg-white dark:bg-slate-800 text-[#6C47FF] dark:text-indigo-400 shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* High-Density Row List */}
@@ -932,15 +1185,25 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
 
                     <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                       <span>{metaParts.join(' · ')}</span>
-                      {item.phone && (
+                      {getEffectiveWhatsAppNumber(item) && (
                         <>
                           <span>·</span>
-                          <a
-                            href={`tel:${item.phone}`}
-                            className="hover:text-[#6C47FF] transition-colors"
-                          >
-                            {item.phone}
-                          </a>
+                          <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
+                            <MessageCircle className="w-3 h-3" />
+                            {formatWhatsAppDisplay(
+                              getEffectiveWhatsAppNumber(item),
+                              whatsappConfig.defaultCountryCode
+                            )}
+                          </span>
+                          {isBirthday && item.lastWhatsappSentYear === currentYear ? (
+                            <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                              · Wished {currentYear}
+                            </span>
+                          ) : isBirthday && item.whatsappAutoSend !== false && whatsappConfig.enabled ? (
+                            <span className="text-slate-400 dark:text-slate-500">
+                              · Auto-Wish On
+                            </span>
+                          ) : null}
                         </>
                       )}
                       {item.email && (
@@ -964,8 +1227,8 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                   </div>
                 </div>
 
-                {/* Right: Countdown + Google Calendar Action + Edit/Delete */}
-                <div className="flex items-center justify-between md:justify-end gap-4 pl-11 md:pl-0 shrink-0">
+                {/* Right: Countdown + WhatsApp + Google Calendar Action + Edit/Delete */}
+                <div className="flex items-center justify-between md:justify-end gap-3 pl-11 md:pl-0 shrink-0 flex-wrap">
                   <div className="text-left md:text-right min-w-[92px]">
                     <div
                       className={`text-xs font-semibold tabular-nums ${
@@ -987,8 +1250,62 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Google Calendar Sync / Open Link */}
+                  {/* WhatsApp & Google Calendar Actions */}
                   <div className="flex items-center gap-1.5">
+                    {isBirthday && getEffectiveWhatsAppNumber(item) && (() => {
+                      const effectiveWa = getEffectiveWhatsAppNumber(item);
+                      const renderedWish = renderBirthdayMessageForReminder(
+                        item,
+                        whatsappConfig
+                      );
+                      const waUrl = buildWhatsAppDirectUrl(
+                        effectiveWa,
+                        renderedWish,
+                        whatsappConfig.defaultCountryCode
+                      );
+                      const isSendingWa = Boolean(sendingWhatsappIds[item.id]);
+                      return (
+                        <>
+                          {whatsappServerStatus?.cloudApiConfigured && (
+                            <button
+                              type="button"
+                              disabled={isSendingWa}
+                              onClick={() => void handleSendWhatsAppWishNow(item)}
+                              title="Send birthday wish automatically via WhatsApp Cloud API"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                            >
+                              {isSendingWa ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Send className="w-3.5 h-3.5" />
+                              )}
+                              Send Wish
+                            </button>
+                          )}
+                          {waUrl && (
+                            <a
+                              href={waUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={() =>
+                                void onRecordWhatsAppWish(
+                                  item,
+                                  'WA_ME_LINK',
+                                  renderedWish,
+                                  'OPENED_WEB'
+                                )
+                              }
+                              title={`Open WhatsApp chat pre-filled with template for ${item.personName || item.title}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-xs font-medium transition-colors whitespace-nowrap"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              WhatsApp
+                            </a>
+                          )}
+                        </>
+                      );
+                    })()}
+
                     {item.googleCalendarEventId ? (
                       <>
                         {item.googleCalendarLink ? (
@@ -1093,6 +1410,10 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
             {searchQuery
               ? 'No matching dates found'
+              : activeTab === 'TODAY_UPCOMING'
+              ? upcomingWindow === 0
+                ? 'No reminders due today'
+                : `No reminders due today or in the next ${upcomingWindow} days`
               : activeTab === 'BILL'
               ? 'No recurring bills added yet'
               : activeTab === 'SPECIAL_DAY'
@@ -1101,13 +1422,23 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
               ? 'No birthday reminders added yet'
               : activeTab === 'SYNCED'
               ? 'No dates synced to Google Calendar yet'
-              : 'No reminders, bills, or special dates yet'}
+              : 'No general reminders added yet'}
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">
-            Add monthly Phone Bills, bi-monthly EB Bills, yearly LIC premiums, birthdays, or upload a list of dates directly to your Calendar &amp; Google Calendar.
+            {activeTab === 'TODAY_UPCOMING' && reminders.length > 0 && !searchQuery
+              ? 'Only today’s and upcoming reminders are shown here. Switch to Next 30 Days or open Bills, Special Days, Birthdays, or General to browse later dates.'
+              : 'Add monthly Phone Bills, bi-monthly EB Bills, yearly LIC premiums, birthdays, or upload a list of dates directly to your Calendar & Google Calendar.'}
           </p>
           {!searchQuery && (
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              {activeTab === 'TODAY_UPCOMING' && upcomingWindow < 30 && stats.upcoming30DaysCount > 0 && (
+                <button
+                  onClick={() => setUpcomingWindow(30)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#6C47FF] hover:bg-[#5B38EE] text-white text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  Show Next 30 Days ({stats.upcoming30DaysCount})
+                </button>
+              )}
               <button
                 onClick={() => openCreateModal('BILL')}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold transition-colors cursor-pointer"
@@ -1117,17 +1448,10 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
               </button>
               <button
                 onClick={() => setIsBulkModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#6C47FF] hover:bg-[#5B38EE] text-white text-xs font-semibold transition-colors cursor-pointer"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                Bulk Upload Dates
-              </button>
-              <button
-                onClick={() => openCreateModal('SPECIAL_DAY')}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors cursor-pointer"
               >
-                <Star className="w-3.5 h-3.5 text-amber-500" />
-                Add Special Day
+                <Upload className="w-3.5 h-3.5 text-[#6C47FF]" />
+                Bulk Upload Dates
               </button>
               <button
                 onClick={() => openCreateModal('BIRTHDAY')}
@@ -1441,14 +1765,17 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                        Phone (Optional)
+                        <span className="inline-flex items-center gap-1">
+                          <MessageCircle className="w-3 h-3 text-emerald-600" />
+                          WhatsApp Number (for Auto-Wish)
+                        </span>
                       </label>
                       <input
                         type="tel"
                         value={formPhone}
                         onChange={(e) => setFormPhone(e.target.value)}
                         placeholder="+91 98765 43210"
-                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#6C47FF]"
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 tabular-nums"
                       />
                     </div>
                     <div>
@@ -1464,6 +1791,42 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                       />
                     </div>
                   </div>
+
+                  {formPhone.trim() && (
+                    <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-3 space-y-2">
+                      <label className="flex items-start gap-2 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={formWhatsappAutoSend}
+                          onChange={(e) => setFormWhatsappAutoSend(e.target.checked)}
+                          className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+                        />
+                        <span className="text-xs text-slate-700 dark:text-slate-300">
+                          <span className="font-semibold text-slate-900 dark:text-white">
+                            Automatically send WhatsApp birthday wish
+                          </span>
+                          <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                            Uses your saved birthday template with {formPersonName.trim() || 'their name'} at {whatsappConfig.sendTime}.
+                          </span>
+                        </span>
+                      </label>
+                      {formPersonName.trim() && (
+                        <div className="rounded-lg bg-white dark:bg-slate-900 border border-emerald-200/70 dark:border-emerald-900/50 px-2.5 py-2 text-[11px] text-slate-700 dark:text-slate-300 whitespace-pre-line">
+                          {renderBirthdayMessage(
+                            (whatsappConfig.templates.find(
+                              (t) => t.id === whatsappConfig.activeTemplateId
+                            ) || whatsappConfig.templates[0])?.body || 'Happy Birthday {{name}}!',
+                            {
+                              name: formPersonName.trim(),
+                              relation: formRelation.trim() || undefined,
+                              age: birthdayPreview?.turningAge,
+                              sender: whatsappConfig.senderName
+                            }
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </>
               ) : formType === 'SPECIAL_DAY' ? (
                 <>
@@ -1797,6 +2160,18 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
         googleToken={googleToken}
         onEnsureGoogleToken={ensureGoogleToken}
         onImportReminders={onBulkImportReminders}
+        onShowToast={onShowToast}
+      />
+
+      {/* WhatsApp Birthday Auto-Wish Templates & Sender Modal */}
+      <WhatsAppBirthdayModal
+        isOpen={isWhatsAppModalOpen}
+        onClose={() => setIsWhatsAppModalOpen(false)}
+        config={whatsappConfig}
+        reminders={reminders}
+        serverStatus={whatsappServerStatus}
+        onSaveConfig={onSaveWhatsAppConfig}
+        onRecordSentWish={onRecordWhatsAppWish}
         onShowToast={onShowToast}
       />
     </div>

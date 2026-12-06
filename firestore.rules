@@ -231,7 +231,11 @@ service cloud.firestore {
 
     function isValidAppPrefs(data, userId) {
       return data.keys().hasAll(['ownerId', 'isDarkMode', 'assigneeDirectory', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['ownerId', 'isDarkMode', 'activeTimer', 'assigneeDirectory', 'customCategories', 'personalSubTabs', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'ownerId', 'isDarkMode', 'activeTimer', 'assigneeDirectory',
+          'customCategories', 'personalSubTabs', 'whatsappBirthdayConfig',
+          'createdAt', 'updatedAt'
+        ]) &&
         isValidId(data.ownerId) &&
         data.ownerId == userId &&
         data.ownerId == request.auth.uid &&
@@ -241,6 +245,7 @@ service cloud.firestore {
         (data.assigneeDirectory.size() == 0 || data.assigneeDirectory[0] is map) &&
         isOptionalMapList(data, 'customCategories', 100) &&
         isOptionalMapList(data, 'personalSubTabs', 100) &&
+        isOptionalMap(data, 'whatsappBirthdayConfig') &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -254,7 +259,9 @@ service cloud.firestore {
           'id', 'ownerId', 'type', 'title', 'personName', 'relation',
           'billCategory', 'amount', 'consumerNumber',
           'date', 'endDate', 'time', 'allDay', 'recurrence',
-          'popupMinutesBefore', 'sendEmailReminder', 'phone', 'email',
+          'popupMinutesBefore', 'sendEmailReminder', 'phone',
+          'whatsappNumber', 'whatsappAutoSend', 'lastWhatsappSentYear',
+          'lastWhatsappSentAt', 'email',
           'notes', 'isCompleted', 'googleCalendarEventId',
           'googleCalendarLink', 'googleSyncedAt', 'personalSubTabId',
           'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
@@ -278,6 +285,10 @@ service cloud.firestore {
         isOptionalNumber(data, 'popupMinutesBefore') &&
         isOptionalBool(data, 'sendEmailReminder') &&
         isOptionalString(data, 'phone', 64) &&
+        isOptionalString(data, 'whatsappNumber', 64) &&
+        isOptionalBool(data, 'whatsappAutoSend') &&
+        isOptionalNumber(data, 'lastWhatsappSentYear') &&
+        isOptionalString(data, 'lastWhatsappSentAt', 64) &&
         isOptionalString(data, 'email', 320) &&
         isOptionalString(data, 'notes', 5000) &&
         isOptionalBool(data, 'isCompleted') &&
@@ -587,9 +598,12 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['customCategories', 'updatedAt']) ||
           // Action 5: Personal Work Sub-Tabs update
           incoming().diff(existing()).affectedKeys().hasOnly(['personalSubTabs', 'updatedAt']) ||
-          // Action 6: Combined preferences update
+          // Action 6: WhatsApp Birthday Automation settings update
+          incoming().diff(existing()).affectedKeys().hasOnly(['whatsappBirthdayConfig', 'updatedAt']) ||
+          // Action 7: Combined preferences update
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'isDarkMode', 'activeTimer', 'assigneeDirectory', 'customCategories', 'personalSubTabs', 'updatedAt'
+            'isDarkMode', 'activeTimer', 'assigneeDirectory', 'customCategories',
+            'personalSubTabs', 'whatsappBirthdayConfig', 'updatedAt'
           ])
         );
       allow delete: if isValidId(userId) && isOwner(userId);
@@ -621,12 +635,17 @@ service cloud.firestore {
             'googleCalendarEventId', 'googleCalendarLink', 'googleSyncedAt',
             'updatedAtIso', 'updatedAt'
           ]) ||
-          // Action 3: Full reminder edit
+          // Action 3: Record WhatsApp birthday delivery status
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'lastWhatsappSentYear', 'lastWhatsappSentAt', 'updatedAtIso', 'updatedAt'
+          ]) ||
+          // Action 4: Full reminder edit
           incoming().diff(existing()).affectedKeys().hasOnly([
             'type', 'title', 'personName', 'relation', 'billCategory', 'amount',
             'consumerNumber', 'date', 'endDate',
             'time', 'allDay', 'recurrence', 'popupMinutesBefore',
-            'sendEmailReminder', 'phone', 'email', 'notes', 'isCompleted',
+            'sendEmailReminder', 'phone', 'whatsappNumber', 'whatsappAutoSend',
+            'lastWhatsappSentYear', 'lastWhatsappSentAt', 'email', 'notes', 'isCompleted',
             'googleCalendarEventId', 'googleCalendarLink', 'googleSyncedAt',
             'personalSubTabId', 'createdAtIso', 'updatedAtIso', 'updatedAt'
           ])

@@ -30,6 +30,12 @@ import {
   sendPushToUser,
   startPushScheduler
 } from './server/pushScheduler.js';
+import {
+  getUserWhatsAppStatus,
+  syncUserWhatsAppSchedule,
+  sendWhatsAppBirthdayNow,
+  startWhatsAppBirthdayScheduler
+} from './server/whatsappBirthdayScheduler.js';
 
 async function startServer() {
   const app = express();
@@ -120,6 +126,50 @@ async function startServer() {
   });
 
   startPushScheduler();
+
+  // =========================================================================
+  // WhatsApp Automated Birthday Wish Routes (Authenticated via Firebase JWT)
+  // =========================================================================
+  app.get('/api/whatsapp/status', async (req, res) => {
+    const user = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!user) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
+    res.json({ success: true, ...getUserWhatsAppStatus(user.uid) });
+  });
+
+  app.post('/api/whatsapp/sync', async (req, res) => {
+    const user = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!user) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
+    if (!req.body || typeof req.body !== 'object') {
+      return res.status(400).json({ success: false, message: 'Invalid WhatsApp schedule payload' });
+    }
+    const status = syncUserWhatsAppSchedule(user.uid, req.body);
+    res.json({ success: true, ...status });
+  });
+
+  app.post('/api/whatsapp/send-now', async (req, res) => {
+    const user = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!user) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
+    const { reminderId, personName, recipientNumber, message, defaultCountryCode } = req.body || {};
+    const result = await sendWhatsAppBirthdayNow(user.uid, {
+      reminderId,
+      personName,
+      recipientNumber,
+      message,
+      defaultCountryCode
+    });
+    if (!result.success) {
+      return res.status(result.cloudApiConfigured ? 502 : 400).json(result);
+    }
+    res.json(result);
+  });
+
+  startWhatsAppBirthdayScheduler();
 
   // AWS MySQL Status & Configuration Check
   app.get('/api/mysql/status', async (_req, res) => {

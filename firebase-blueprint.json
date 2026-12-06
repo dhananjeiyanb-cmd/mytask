@@ -468,6 +468,10 @@
           "type": "array",
           "description": "Bounded list of user-named Personal Work sub-tabs for classifying personal tasks and reminders (max 100)."
         },
+        "whatsappBirthdayConfig": {
+          "type": "object",
+          "description": "User's fixed sender WhatsApp number, birthday wish templates, schedule, and delivery logs for automatic birthday wishes."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -552,6 +556,20 @@
           "type": "boolean"
         },
         "phone": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "whatsappNumber": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "whatsappAutoSend": {
+          "type": "boolean"
+        },
+        "lastWhatsappSentYear": {
+          "type": "number"
+        },
+        "lastWhatsappSentAt": {
           "type": "string",
           "maxLength": 64
         },

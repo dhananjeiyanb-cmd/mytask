@@ -161,6 +161,7 @@ export const BulkRemindersUploadModal: React.FC<BulkRemindersUploadModalProps> =
           : defaultType === 'BILL'
           ? 'MONTHLY'
           : 'NONE',
+      whatsappNumber: '',
       relation: '',
       notes: '',
       rawLine: '',
@@ -252,6 +253,8 @@ export const BulkRemindersUploadModal: React.FC<BulkRemindersUploadModalProps> =
           ? cleanTitle.replace(/'s\s+birthday$/i, '').replace(/\s+birthday$/i, '').trim() || cleanTitle
           : undefined;
 
+        const cleanWhatsapp = row.whatsappNumber?.trim() || undefined;
+
         return {
           id: `REM_${baseTs}_${index}_${Math.random().toString(36).slice(2, 5)}`,
           type: row.type,
@@ -265,6 +268,9 @@ export const BulkRemindersUploadModal: React.FC<BulkRemindersUploadModalProps> =
           recurrence: isBirthday ? 'YEARLY' : row.recurrence,
           popupMinutesBefore,
           sendEmailReminder,
+          phone: cleanWhatsapp,
+          whatsappNumber: cleanWhatsapp,
+          whatsappAutoSend: isBirthday ? Boolean(cleanWhatsapp) : undefined,
           notes: row.notes?.trim() || undefined,
           isCompleted: false,
           personalSubTabId: selectedSubTabId || undefined,
@@ -467,12 +473,12 @@ export const BulkRemindersUploadModal: React.FC<BulkRemindersUploadModalProps> =
               value={rawText}
               onChange={(e) => handleRawTextChange(e.target.value)}
               placeholder={
-                'Paste from Excel, Sheets, or type one per line:\nWedding Anniversary, 14/06/2018, Special Day, Yearly, Anniversary\nIndependence Day, 15 Aug 2026, Special Day, Yearly, National Holiday\nShanmathi, 22/08/1993, Birthday, Yearly, Wife'
+                'Paste from Excel, Sheets, or type one per line:\nShanmathi, 22/08/1993, +91 9876543210, Birthday, Yearly, Wife\nDr. Ramesh Kumar, 15/09/1982, +91 9840012345, Birthday, Yearly, Colleague\nWedding Anniversary, 14/06/2018, , Special Day, Yearly, Anniversary'
               }
               className="w-full px-3 py-2.5 text-xs font-mono rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#6C47FF] focus:bg-white dark:focus:bg-slate-950 resize-y"
             />
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-              Columns supported: <span className="font-medium text-slate-700 dark:text-slate-300">Title/Name, Date</span> (required) · optional: <span className="font-medium text-slate-700 dark:text-slate-300">Type, Repeat, Occasion/Relation, Notes</span>. Accepts DD/MM/YYYY, YYYY-MM-DD, or "15 Aug 2026".
+              Columns supported: <span className="font-medium text-slate-700 dark:text-slate-300">Title/Name, Date</span> (required) · optional: <span className="font-medium text-emerald-700 dark:text-emerald-400">WhatsApp Number</span>, <span className="font-medium text-slate-700 dark:text-slate-300">Type, Repeat, Occasion/Relation, Notes</span>. Accepts DD/MM/YYYY, YYYY-MM-DD, or &quot;15 Aug 2026&quot;.
             </p>
           </div>
 
@@ -510,15 +516,16 @@ export const BulkRemindersUploadModal: React.FC<BulkRemindersUploadModalProps> =
 
             {rows.length > 0 ? (
               <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[680px]">
+                <table className="w-full text-left border-collapse min-w-[820px]">
                   <thead>
                     <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       <th className="py-2 px-3 w-8 text-center">#</th>
                       <th className="py-2 px-2">Title / Name *</th>
                       <th className="py-2 px-2 w-36">Date *</th>
+                      <th className="py-2 px-2 w-40 text-emerald-700 dark:text-emerald-400">WhatsApp No.</th>
                       <th className="py-2 px-2 w-32">Type</th>
                       <th className="py-2 px-2 w-28">Repeat</th>
-                      <th className="py-2 px-2 w-36">Occasion / Relation</th>
+                      <th className="py-2 px-2 w-32">Relation / Cat.</th>
                       <th className="py-2 px-2 w-10"></th>
                     </tr>
                   </thead>
@@ -541,7 +548,7 @@ export const BulkRemindersUploadModal: React.FC<BulkRemindersUploadModalProps> =
                             disabled={isImporting}
                             value={row.title}
                             onChange={(e) => updateRow(row.rowKey, { title: e.target.value })}
-                            placeholder="e.g., Wedding Anniversary"
+                            placeholder="e.g., Shanmathi"
                             className="w-full px-2 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:border-[#6C47FF]"
                           />
                           {row.error && (
@@ -557,6 +564,18 @@ export const BulkRemindersUploadModal: React.FC<BulkRemindersUploadModalProps> =
                             value={row.date}
                             onChange={(e) => updateRow(row.rowKey, { date: e.target.value })}
                             className="w-full px-2 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:border-[#6C47FF] tabular-nums"
+                          />
+                        </td>
+                        <td className="py-1.5 px-2">
+                          <input
+                            type="tel"
+                            disabled={isImporting}
+                            value={row.whatsappNumber || ''}
+                            onChange={(e) =>
+                              updateRow(row.rowKey, { whatsappNumber: e.target.value })
+                            }
+                            placeholder="+91 9876543210"
+                            className="w-full px-2 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-600 tabular-nums"
                           />
                         </td>
                         <td className="py-1.5 px-2">

@@ -19,7 +19,8 @@ import {
   Repeat,
   User,
   Star,
-  Receipt
+  Receipt,
+  MessageCircle
 } from 'lucide-react';
 import {
   Task,
@@ -134,6 +135,8 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
   const [remRecurrence, setRemRecurrence] = useState<ReminderRecurrence>('NONE');
   const [remPopupMinutes, setRemPopupMinutes] = useState<number>(30);
   const [remEmailAlert, setRemEmailAlert] = useState<boolean>(false);
+  const [remWhatsappNumber, setRemWhatsappNumber] = useState('');
+  const [remWhatsappAutoSend, setRemWhatsappAutoSend] = useState<boolean>(true);
   const [remNotes, setRemNotes] = useState('');
   const [remBillCategory, setRemBillCategory] = useState('');
   const [remAmount, setRemAmount] = useState('');
@@ -371,6 +374,8 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
     setRemRecurrence(isCelebration ? 'YEARLY' : isBill ? 'MONTHLY' : 'NONE');
     setRemPopupMinutes(isCelebration || isBill ? 1440 : 30);
     setRemEmailAlert(false);
+    setRemWhatsappNumber('');
+    setRemWhatsappAutoSend(true);
     setRemNotes('');
     setRemSubTabId(activeSubTab ? activeSubTab.id : personalSubTabs[0]?.id || '');
     setRemSyncGoogle(true);
@@ -401,6 +406,8 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
         : 30
     );
     setRemEmailAlert(Boolean(item.sendEmailReminder));
+    setRemWhatsappNumber(item.whatsappNumber || item.phone || '');
+    setRemWhatsappAutoSend(item.whatsappAutoSend !== false);
     setRemNotes(item.notes || '');
     setRemSubTabId(item.personalSubTabId || '');
     setRemSyncGoogle(Boolean(item.googleCalendarEventId));
@@ -491,6 +498,12 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
           remType === 'BIRTHDAY' ? 'YEARLY' : hasMultiDayEnd ? 'NONE' : remRecurrence,
         popupMinutesBefore: remPopupMinutes,
         sendEmailReminder: remEmailAlert,
+        phone: remType === 'BIRTHDAY' ? remWhatsappNumber.trim() || undefined : undefined,
+        whatsappNumber: remType === 'BIRTHDAY' ? remWhatsappNumber.trim() || undefined : undefined,
+        whatsappAutoSend:
+          remType === 'BIRTHDAY' && remWhatsappNumber.trim() ? remWhatsappAutoSend : undefined,
+        lastWhatsappSentYear: editingReminder?.lastWhatsappSentYear,
+        lastWhatsappSentAt: editingReminder?.lastWhatsappSentAt,
         notes: remNotes.trim() || undefined,
         isCompleted: editingReminder?.isCompleted || false,
         googleCalendarEventId: editingReminder?.googleCalendarEventId,
@@ -1483,24 +1496,52 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
                       />
                     </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      Birthday Date *
-                    </label>
-                    <input
-                      type="date"
-                      required
-                      value={remDate}
-                      onChange={(e) => setRemDate(e.target.value)}
-                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#6C47FF] tabular-nums"
-                    />
-                    {birthdayPreview && (
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
-                        Next celebration: {formatReminderFullDate(birthdayPreview.nextDate)}
-                        {birthdayPreview.turningAge ? ` · Turning ${birthdayPreview.turningAge}` : ''}
-                        {' · Repeats yearly'}
-                      </p>
-                    )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Birthday Date *
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={remDate}
+                        onChange={(e) => setRemDate(e.target.value)}
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#6C47FF] tabular-nums"
+                      />
+                      {birthdayPreview && (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
+                          Next celebration: {formatReminderFullDate(birthdayPreview.nextDate)}
+                          {birthdayPreview.turningAge ? ` · Turning ${birthdayPreview.turningAge}` : ''}
+                          {' · Repeats yearly'}
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        <span className="inline-flex items-center gap-1">
+                          <MessageCircle className="w-3 h-3 text-emerald-600" />
+                          WhatsApp Number (Auto-Wish)
+                        </span>
+                      </label>
+                      <input
+                        type="tel"
+                        value={remWhatsappNumber}
+                        onChange={(e) => setRemWhatsappNumber(e.target.value)}
+                        placeholder="+91 98765 43210"
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 tabular-nums"
+                      />
+                      {remWhatsappNumber.trim() && (
+                        <label className="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-400 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={remWhatsappAutoSend}
+                            onChange={(e) => setRemWhatsappAutoSend(e.target.checked)}
+                            className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+                          />
+                          Auto-send WhatsApp birthday wish
+                        </label>
+                      )}
+                    </div>
                   </div>
                 </>
               ) : remType === 'BILL' ? (

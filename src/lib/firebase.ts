@@ -52,7 +52,8 @@ import {
   HabitSettingsDoc,
   HabitScheduleType,
   HabitStatus,
-  HabitLogStatus
+  HabitLogStatus,
+  WhatsAppBirthdayConfig
 } from '../types';
 
 // ============================================================================
@@ -210,6 +211,7 @@ export interface AppPrefsRecord {
   assigneeDirectory?: AssigneeContact[];
   customCategories?: CustomCategoryItem[];
   personalSubTabs?: PersonalSubTab[];
+  whatsappBirthdayConfig?: WhatsAppBirthdayConfig;
   updatedAt?: string;
 }
 
@@ -583,6 +585,51 @@ const buildAppPrefsPayload = (
     payload.personalSubTabs = safePersonalSubTabs;
   }
 
+  if (prefs.whatsappBirthdayConfig && typeof prefs.whatsappBirthdayConfig === 'object') {
+    const wc = prefs.whatsappBirthdayConfig;
+    const safeTemplates = Array.isArray(wc.templates)
+      ? wc.templates
+          .filter((t) => t && typeof t === 'object' && typeof t.id === 'string' && typeof t.body === 'string')
+          .slice(0, 20)
+          .map((t) => ({
+            id: sanitizeId(t.id, 'WHTPL'),
+            name: clampStr(t.name, 80).trim() || 'Birthday Template',
+            body: clampStr(t.body, 1500),
+            ...(typeof t.isDefault === 'boolean' ? { isDefault: t.isDefault } : {})
+          }))
+      : [];
+    const safeLogs = Array.isArray(wc.deliveryLogs)
+      ? wc.deliveryLogs
+          .filter((l) => l && typeof l === 'object' && typeof l.id === 'string')
+          .slice(0, 100)
+          .map((l) => ({
+            id: sanitizeId(l.id, 'WHLOG'),
+            reminderId: clampStr(l.reminderId, 128),
+            personName: clampStr(l.personName, 200),
+            recipientNumber: clampStr(l.recipientNumber, 64),
+            year: typeof l.year === 'number' && Number.isFinite(l.year) ? l.year : new Date().getFullYear(),
+            message: clampStr(l.message, 1500),
+            status: l.status === 'SENT' || l.status === 'OPENED_WEB' || l.status === 'FAILED' ? l.status : 'SENT',
+            provider: l.provider === 'WHATSAPP_CLOUD_API' ? 'WHATSAPP_CLOUD_API' : 'WA_ME_LINK',
+            sentAtIso: clampStr(l.sentAtIso, 64, new Date().toISOString()),
+            ...(typeof l.error === 'string' && l.error ? { error: clampStr(l.error, 300) } : {})
+          }))
+      : [];
+
+    payload.whatsappBirthdayConfig = {
+      enabled: Boolean(wc.enabled),
+      senderWhatsAppNumber: clampStr(wc.senderWhatsAppNumber, 64).trim(),
+      senderName: clampStr(wc.senderName, 120).trim(),
+      defaultCountryCode: clampStr(wc.defaultCountryCode, 8, '91').replace(/\D/g, '') || '91',
+      sendTime: clampStr(wc.sendTime, 16, '09:00'),
+      timezone: clampStr(wc.timezone, 64, 'Asia/Kolkata'),
+      activeTemplateId: clampStr(wc.activeTemplateId, 128),
+      templates: safeTemplates,
+      deliveryLogs: safeLogs,
+      updatedAt: new Date().toISOString()
+    };
+  }
+
   if (!forUpdate) {
     payload.ownerId = ownerId;
     payload.createdAt = serverTimestamp();
@@ -640,6 +687,20 @@ const buildReminderPayload = (
     payload.sendEmailReminder = reminder.sendEmailReminder;
   }
   if (typeof reminder.phone === 'string') payload.phone = clampStr(reminder.phone, 64);
+  if (typeof reminder.whatsappNumber === 'string') {
+    payload.whatsappNumber = clampStr(reminder.whatsappNumber, 64);
+  } else if (forUpdate && reminder.whatsappNumber === undefined) {
+    payload.whatsappNumber = '';
+  }
+  if (typeof reminder.whatsappAutoSend === 'boolean') {
+    payload.whatsappAutoSend = reminder.whatsappAutoSend;
+  }
+  if (typeof reminder.lastWhatsappSentYear === 'number' && Number.isFinite(reminder.lastWhatsappSentYear)) {
+    payload.lastWhatsappSentYear = reminder.lastWhatsappSentYear;
+  }
+  if (typeof reminder.lastWhatsappSentAt === 'string') {
+    payload.lastWhatsappSentAt = clampStr(reminder.lastWhatsappSentAt, 64);
+  }
   if (typeof reminder.email === 'string') payload.email = clampStr(reminder.email, 320);
   if (typeof reminder.notes === 'string') payload.notes = clampStr(reminder.notes, 5000);
   if (typeof reminder.isCompleted === 'boolean') payload.isCompleted = reminder.isCompleted;

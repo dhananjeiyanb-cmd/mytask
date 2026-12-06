@@ -665,6 +665,7 @@ export interface ParsedBulkReminderRow {
   title: string;
   date: string;
   endDate?: string;
+  whatsappNumber?: string;
   type: ReminderType;
   recurrence: ReminderRecurrence;
   relation?: string;
@@ -672,6 +673,16 @@ export interface ParsedBulkReminderRow {
   rawLine: string;
   error?: string;
 }
+
+const looksLikePhoneNumber = (raw?: string): boolean => {
+  const s = (raw || '').trim();
+  if (!s) return false;
+  // Must not look like a date (e.g. 22/08/1993 or 2026-08-22)
+  if (/^\d{1,4}[-/.]\d{1,2}[-/.]\d{2,4}$/.test(s)) return false;
+  if (!/^[+\d()\s.-]+$/.test(s)) return false;
+  const digits = s.replace(/\D/g, '');
+  return digits.length >= 8 && digits.length <= 15;
+};
 
 const inferReminderType = (
   rawType: string | undefined,
@@ -751,38 +762,109 @@ export const parseBulkRemindersText = (
 
   const rows: ParsedBulkReminderRow[] = [];
 
+  // Optional header-driven column mapping so users can paste columns in any order
+  let headerMap: {
+    title?: number;
+    date?: number;
+    whatsapp?: number;
+    type?: number;
+    repeat?: number;
+    relation?: number;
+    notes?: number;
+    endDate?: number;
+  } | null = null;
+
   lines.forEach((line, idx) => {
     const delimiter = line.includes('\t') ? '\t' : line.includes(';') ? ';' : ',';
     const cols = splitDelimitedRow(line, delimiter);
 
-    // Skip header row automatically
+    // Detect & map header row automatically
     if (
       idx === 0 &&
       cols.length >= 2 &&
-      /^(title|name|occasion|event|person|date|dob|day)/i.test(cols[0]) &&
-      /^(date|dob|day|title|name|occasion|event|start)/i.test(cols[1])
+      cols.some((c) => /^(title|name|occasion|event|person)/i.test(c)) &&
+      cols.some((c) => /^(date|dob|day|birthday|start)/i.test(c))
     ) {
+      headerMap = {};
+      cols.forEach((col, cIdx) => {
+        const h = col.trim().toLowerCase();
+        if (headerMap!.title === undefined && /^(title|name|person|occasion|event)/.test(h)) {
+          headerMap!.title = cIdx;
+        } else if (headerMap!.endDate === undefined && /end\s*date|to\s*date/.test(h)) {
+          headerMap!.endDate = cIdx;
+        } else if (headerMap!.date === undefined && /^(date|dob|day|birthday|start)/.test(h)) {
+          headerMap!.date = cIdx;
+        } else if (headerMap!.whatsapp === undefined && /(whatsapp|wa\b|phone|mobile|contact|number|no\.?)/.test(h)) {
+          headerMap!.whatsapp = cIdx;
+        } else if (headerMap!.type === undefined && /^(type|kind)/.test(h)) {
+          headerMap!.type = cIdx;
+        } else if (headerMap!.repeat === undefined && /(repeat|recur|freq)/.test(h)) {
+          headerMap!.repeat = cIdx;
+        } else if (headerMap!.relation === undefined && /(relat|cat|group|dept|department|occasion)/.test(h)) {
+          headerMap!.relation = cIdx;
+        } else if (headerMap!.notes === undefined && /(note|remark|wish|desc|comment)/.test(h)) {
+          headerMap!.notes = cIdx;
+        }
+      });
       return;
     }
 
-    let titleCol = cols[0] || '';
-    let dateCol = cols[1] || '';
+    let titleCol = headerMap?.title !== undefined ? cols[headerMap.title] || '' : cols[0] || '';
+    let dateCol = headerMap?.date !== undefined ? cols[headerMap.date] || '' : cols[1] || '';
 
     // Smart auto-swap if user pasted Date first, Title second (e.g., "15/08/2026, Independence Day")
-    const col0Date = parseFlexibleDateInput(titleCol, options.dateOrder);
-    const col1Date = parseFlexibleDateInput(dateCol, options.dateOrder);
-    if (col0Date && !col1Date && dateCol) {
-      const tmp = titleCol;
-      titleCol = dateCol;
-      dateCol = tmp;
+    if (!headerMap) {
+      const col0Date = parseFlexibleDateInput(titleCol, options.dateOrder);
+      const col1Date = parseFlexibleDateInput(dateCol, options.dateOrder);
+      if (col0Date && !col1Date && dateCol) {
+        const tmp = titleCol;
+        titleCol = dateCol;
+        dateCol = tmp;
+      }
     }
 
     const parsedDate = parseFlexibleDateInput(dateCol, options.dateOrder);
-    const rawType = cols[2];
-    const rawRepeat = cols[3];
-    const rawRelation = cols[4];
-    const rawNotes = cols[5];
-    const rawEndDate = cols[6];
+
+    let rawWhatsapp: string | undefined;
+    let rawType: string | undefined;
+    let rawRepeat: string | undefined;
+    let rawRelation: string | undefined;
+    let rawNotes: string | undefined;
+    let rawEndDate: string | undefined;
+
+    if (headerMap) {
+      rawWhatsapp = headerMap.whatsapp !== undefined ? cols[headerMap.whatsapp] : undefined;
+      rawType = headerMap.type !== undefined ? cols[headerMap.type] : undefined;
+      rawRepeat = headerMap.repeat !== undefined ? cols[headerMap.repeat] : undefined;
+      rawRelation = headerMap.relation !== undefined ? cols[headerMap.relation] : undefined;
+      rawNotes = headerMap.notes !== undefined ? cols[headerMap.notes] : undefined;
+      rawEndDate = headerMap.endDate !== undefined ? cols[headerMap.endDate] : undefined;
+    } else if (looksLikePhoneNumber(cols[2])) {
+      // New default column order: Title, Date, WhatsApp Number, Type, Repeat, Relation, Notes, EndDate
+      rawWhatsapp = cols[2];
+      rawType = cols[3];
+      rawRepeat = cols[4];
+      rawRelation = cols[5];
+      rawNotes = cols[6];
+      rawEndDate = cols[7];
+    } else {
+      // Backward-compatible order: Title, Date, Type, Repeat, Relation, Notes, EndDate (or trailing WhatsApp)
+      rawType = cols[2];
+      rawRepeat = cols[3];
+      rawRelation = cols[4];
+      rawNotes = cols[5];
+      rawEndDate = cols[6];
+
+      // Auto-detect phone/WhatsApp number if placed in cols[3..6]
+      for (let i = 3; i < cols.length; i++) {
+        if (looksLikePhoneNumber(cols[i])) {
+          rawWhatsapp = cols[i];
+          if (i === 5) rawNotes = cols[6];
+          if (i === 4) rawRelation = undefined;
+          break;
+        }
+      }
+    }
 
     const type = inferReminderType(rawType, options.defaultType);
     const recurrence = inferRecurrence(rawRepeat, type);
@@ -800,6 +882,7 @@ export const parseBulkRemindersText = (
       title: titleCol.trim(),
       date: parsedDate || '',
       endDate: parsedEnd && parsedDate && parsedEnd > parsedDate ? parsedEnd : undefined,
+      whatsappNumber: rawWhatsapp?.trim() || undefined,
       type,
       recurrence,
       relation: rawRelation?.trim() || undefined,
@@ -814,12 +897,14 @@ export const parseBulkRemindersText = (
 
 export const generateSampleRemindersCsv = (): string => {
   return [
-    'Title or Name,Date,Type,Repeat,Category or Relation,Notes',
-    'Phone Bill,05/01/2027,Bill,Monthly,Phone Bill,Mobile & broadband postpaid bill',
-    'EB Bill (TANGEDCO),12/01/2027,Bill,Bi-Monthly,EB Bill,Electricity bill every 2 months',
-    'LIC Policy Premium,20/03/2027,Bill,Yearly,LIC / Insurance,Annual LIC premium due',
-    'Wedding Anniversary,14/06/2018,Special Day,Yearly,Anniversary,Plan dinner celebration',
-    'Shanmathi,22/08/1993,Birthday,Yearly,Wife,Order cake & flowers'
+    'Title or Name,Date,WhatsApp Number,Type,Repeat,Category or Relation,Notes',
+    'Shanmathi,22/08/1993,+91 9876543210,Birthday,Yearly,Wife,Order cake & flowers',
+    'Dr. Ramesh Kumar,15/09/1982,+91 9840012345,Birthday,Yearly,Colleague,Auto-send WhatsApp wish',
+    'Wedding Anniversary,14/06/2018,,Special Day,Yearly,Anniversary,Plan dinner celebration',
+    'Phone Bill,05/01/2027,,Bill,Monthly,Phone Bill,Mobile & broadband postpaid bill',
+    'EB Bill (TANGEDCO),12/01/2027,,Bill,Bi-Monthly,EB Bill,Electricity bill every 2 months',
+    'LIC Policy Premium,20/03/2027,,Bill,Yearly,LIC / Insurance,Annual LIC premium due'
   ].join('\n');
 };
+
 
