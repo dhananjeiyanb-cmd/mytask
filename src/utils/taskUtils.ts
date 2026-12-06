@@ -158,6 +158,9 @@ export const filterTasks = (tasks: Task[] = [], options: TaskFilterOptions): Tas
 
     // Smart Due Date Filters
     if (options && options.dueFilter && options.dueFilter !== 'ALL') {
+      if (task.status === 'COMPLETED' && options.status !== 'COMPLETED') {
+        return false;
+      }
       switch (options.dueFilter) {
         case 'TODAY':
           if (task.dueDate !== today) return false;
@@ -166,11 +169,9 @@ export const filterTasks = (tasks: Task[] = [], options: TaskFilterOptions): Tas
           if (task.dueDate !== tomorrow) return false;
           break;
         case 'THIS_WEEK': {
-          const due = new Date(task.dueDate);
           const now = new Date();
-          const endOfWeek = new Date();
-          endOfWeek.setDate(now.getDate() + (7 - now.getDay()));
-          if (due < now || due > endOfWeek) return false;
+          const endOfWeekStr = getDateOffsetFormatted(7 - now.getDay());
+          if (!task.dueDate || task.dueDate < today || task.dueDate > endOfWeekStr) return false;
           break;
         }
         case 'UPCOMING':

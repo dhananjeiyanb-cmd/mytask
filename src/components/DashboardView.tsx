@@ -4,8 +4,9 @@ import {
   Play,
   Plus,
   Clock,
-  MoreHorizontal,
-  ArrowRight
+  ArrowRight,
+  AlertCircle,
+  Calendar
 } from 'lucide-react';
 import { Task, ViewMode, MainCategory, TaskStatus } from '../types';
 import { getTodayFormatted, sortTasksByPriorityAndDate } from '../utils/taskUtils';
@@ -23,14 +24,14 @@ interface DashboardViewProps {
   onNavigateToCategory: (category: MainCategory) => void;
 }
 
-type ChecklistTab = 'ALL' | 'IMPORTANT' | 'NOTES' | 'COMPLETED';
+type ChecklistTab = 'ALL' | 'PENDING' | 'IMPORTANT' | 'NOTES' | 'COMPLETED';
 
 function getPastelStatusPill(status: TaskStatus): { label: string; className: string } {
   switch (status) {
     case 'COMPLETED':
       return {
-        label: 'Approved',
-        className: 'bg-[#EEEBFF] text-[#6C47FF] dark:bg-indigo-950/70 dark:text-indigo-300'
+        label: 'Completed',
+        className: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
       };
     case 'IN_PROGRESS':
       return {
@@ -39,12 +40,12 @@ function getPastelStatusPill(status: TaskStatus): { label: string; className: st
       };
     case 'OVERDUE':
       return {
-        label: 'Overdue',
+        label: 'Pending',
         className: 'bg-[#FFE4E6] text-[#E14B5A] dark:bg-rose-950/70 dark:text-rose-300'
       };
     case 'ON_HOLD':
       return {
-        label: 'In Review',
+        label: 'On Hold',
         className: 'bg-[#FDE2E2] text-[#D14343] dark:bg-rose-950/60 dark:text-rose-300'
       };
     case 'CANCELLED':
@@ -53,11 +54,15 @@ function getPastelStatusPill(status: TaskStatus): { label: string; className: st
         className: 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
       };
     case 'NEW':
+      return {
+        label: 'New',
+        className: 'bg-[#EEF2FF] text-[#4F46E5] dark:bg-indigo-950/70 dark:text-indigo-300'
+      };
     case 'PENDING':
     default:
       return {
-        label: 'Waiting',
-        className: 'bg-[#F1F3F9] text-[#6B7280] dark:bg-slate-800 dark:text-slate-300'
+        label: 'Pending',
+        className: 'bg-[#FEF3C7] text-[#B45309] dark:bg-amber-950/70 dark:text-amber-300'
       };
   }
 }
@@ -91,39 +96,101 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     );
   }, [tasks, searchQuery]);
 
-  // Split tasks into Today/Primary section & Upcoming Tasks section (matching reference screenshot)
-  const todayAndActiveTasks = useMemo(() => {
-    let base = visibleTasks;
-    if (activeTab === 'IMPORTANT') {
-      base = visibleTasks.filter(t => t.priority === 'CRITICAL' || t.priority === 'HIGH');
-    } else if (activeTab === 'NOTES') {
-      base = visibleTasks.filter(t => (t.notes && t.notes.length > 0) || (t.workSessions && t.workSessions.some(s => s.remarks)));
-    } else if (activeTab === 'COMPLETED') {
-      return visibleTasks.filter(t => t.status === 'COMPLETED');
-    }
-    // In ALL or IMPORTANT, show tasks due today/overdue/no-date/in-progress/completed in the main list
-    return base.filter(t => !t.dueDate || t.dueDate <= today || t.status === 'IN_PROGRESS' || t.status === 'COMPLETED');
-  }, [visibleTasks, activeTab, today]);
+  // Active tasks strictly for Today Task view: due today, no due date, or pending from earlier days.
+  // Future-dated tasks (dueDate > today) are excluded from Today Task; Completed tasks live in the Completed tab.
+  const todayActiveTasks = useMemo(
+    () =>
+      visibleTasks.filter(
+        t =>
+          t.status !== 'COMPLETED' &&
+          t.status !== 'CANCELLED' &&
+          (!t.dueDate || t.dueDate === today)
+      ),
+    [visibleTasks, today]
+  );
 
-  const upcomingTasks = useMemo(() => {
-    if (activeTab === 'COMPLETED') return [];
-    let base = visibleTasks.filter(t => t.dueDate && t.dueDate > today && t.status !== 'COMPLETED' && t.status !== 'IN_PROGRESS');
+  // Unfinished tasks carried over from earlier days (dueDate < today)
+  const carriedOverPendingTasks = useMemo(
+    () =>
+      visibleTasks.filter(
+        t =>
+          t.status !== 'COMPLETED' &&
+          t.status !== 'CANCELLED' &&
+          Boolean(t.dueDate && t.dueDate < today)
+      ),
+    [visibleTasks, today]
+  );
+
+  // Combined active pool for Today Task (today + carried-over pending)
+  const todayScopeTasks = useMemo(
+    () => [...todayActiveTasks, ...carriedOverPendingTasks],
+    [todayActiveTasks, carriedOverPendingTasks]
+  );
+
+  // All pending tasks within Today Task scope (carried-over past-due tasks + today's tasks marked PENDING/OVERDUE)
+  const allPendingTasks = useMemo(
+    () =>
+      todayScopeTasks.filter(
+        t =>
+          Boolean(t.dueDate && t.dueDate < today) ||
+          t.status === 'PENDING' ||
+          t.status === 'OVERDUE'
+      ),
+    [todayScopeTasks, today]
+  );
+
+  const completedVisibleTasks = useMemo(
+    () => visibleTasks.filter(t => t.status === 'COMPLETED'),
+    [visibleTasks]
+  );
+
+  const upcomingCount = useMemo(
+    () =>
+      visibleTasks.filter(
+        t =>
+          t.status !== 'COMPLETED' &&
+          t.status !== 'CANCELLED' &&
+          Boolean(t.dueDate && t.dueDate > today)
+      ).length,
+    [visibleTasks, today]
+  );
+
+  // Filtered Today section list based on active tab
+  const displayedTodayTasks = useMemo(() => {
+    if (activeTab === 'COMPLETED') return completedVisibleTasks;
+    if (activeTab === 'PENDING') {
+      return todayActiveTasks.filter(t => t.status === 'PENDING' || t.status === 'OVERDUE');
+    }
+    let base = todayActiveTasks;
     if (activeTab === 'IMPORTANT') {
       base = base.filter(t => t.priority === 'CRITICAL' || t.priority === 'HIGH');
     } else if (activeTab === 'NOTES') {
       base = base.filter(t => (t.notes && t.notes.length > 0) || (t.workSessions && t.workSessions.some(s => s.remarks)));
     }
     return base;
-  }, [visibleTasks, activeTab, today]);
+  }, [todayActiveTasks, completedVisibleTasks, activeTab]);
+
+  // Filtered Pending (carried-over from earlier days) section list based on active tab
+  const displayedPendingSectionTasks = useMemo(() => {
+    if (activeTab === 'COMPLETED') return [];
+    let base = carriedOverPendingTasks;
+    if (activeTab === 'IMPORTANT') {
+      base = base.filter(t => t.priority === 'CRITICAL' || t.priority === 'HIGH');
+    } else if (activeTab === 'NOTES') {
+      base = base.filter(t => (t.notes && t.notes.length > 0) || (t.workSessions && t.workSessions.some(s => s.remarks)));
+    }
+    return base;
+  }, [carriedOverPendingTasks, activeTab]);
 
   const counts = useMemo(() => ({
-    all: visibleTasks.length,
-    important: visibleTasks.filter(t => t.priority === 'CRITICAL' || t.priority === 'HIGH').length,
-    notes: visibleTasks.filter(t => (t.notes && t.notes.length > 0) || (t.workSessions && t.workSessions.some(s => s.remarks))).length,
-    completed: visibleTasks.filter(t => t.status === 'COMPLETED').length
-  }), [visibleTasks]);
+    all: todayScopeTasks.length,
+    pending: allPendingTasks.length,
+    important: todayScopeTasks.filter(t => t.priority === 'CRITICAL' || t.priority === 'HIGH').length,
+    notes: todayScopeTasks.filter(t => (t.notes && t.notes.length > 0) || (t.workSessions && t.workSessions.some(s => s.remarks))).length,
+    completed: completedVisibleTasks.length
+  }), [todayScopeTasks, allPendingTasks, completedVisibleTasks]);
 
-  const renderChecklistRow = (task: Task) => {
+  const renderChecklistRow = (task: Task, isCarriedOverPending = false) => {
     const isChecked = task.status === 'COMPLETED';
     const pill = getPastelStatusPill(task.status);
     const totalLoggedMins = (task.workSessions || []).reduce((acc, s) => acc + (s.durationMinutes || 0), 0);
@@ -156,21 +223,30 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             onClick={() => onSelectTask(task)}
             className="min-w-0 flex-1 cursor-pointer"
           >
-            <div
-              className={`text-[14px] font-medium truncate transition-colors ${
-                isChecked
-                  ? 'text-[#3C4257] dark:text-slate-400'
-                  : 'text-[#1E2235] dark:text-slate-100 group-hover:text-[#6C47FF]'
-              }`}
-            >
-              {task.title}
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`text-[14px] font-medium truncate transition-colors ${
+                  isChecked
+                    ? 'text-[#3C4257] dark:text-slate-400'
+                    : 'text-[#1E2235] dark:text-slate-100 group-hover:text-[#6C47FF]'
+                }`}
+              >
+                {task.title}
+              </span>
+              {isCarriedOverPending && !isChecked && (
+                <span className="shrink-0 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300">
+                  Pending
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-2 text-[11.5px] text-slate-400 dark:text-slate-500 mt-0.5 truncate">
               <span>{task.subcategory || task.category.replace('_', ' ')}</span>
               {task.dueDate && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="tabular-nums">{task.dueDate}</span>
+                  <span className={`tabular-nums ${isCarriedOverPending && !isChecked ? 'text-amber-600 dark:text-amber-400 font-medium' : ''}`}>
+                    {isCarriedOverPending && !isChecked ? `Pending from ${task.dueDate}` : task.dueDate}
+                  </span>
                 </>
               )}
               {totalLoggedMins > 0 && (
@@ -216,11 +292,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             className={`appearance-none text-center min-w-[96px] px-3 py-1 rounded-full text-[11.5px] font-semibold cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-[#6C47FF]/40 transition-colors ${pill.className}`}
           >
             <option value="NEW">New</option>
-            <option value="PENDING">Waiting</option>
+            <option value="PENDING">Pending</option>
             <option value="IN_PROGRESS">In Progress</option>
-            <option value="ON_HOLD">In Review</option>
-            <option value="COMPLETED">Approved</option>
-            <option value="OVERDUE">Overdue</option>
+            <option value="ON_HOLD">On Hold</option>
+            <option value="COMPLETED">Completed</option>
+            <option value="OVERDUE">Pending (Overdue)</option>
             <option value="CANCELLED">Cancelled</option>
           </select>
         </div>
@@ -232,9 +308,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     <div className="max-w-3xl mx-auto py-2 pb-12 space-y-8">
       {/* Page Title */}
       <div className="flex items-center justify-between gap-4">
-        <h1 className="text-[26px] sm:text-[28px] font-bold tracking-tight text-[#1A1D2B] dark:text-white">
-          Today Task
-        </h1>
+        <div>
+          <h1 className="text-[26px] sm:text-[28px] font-bold tracking-tight text-[#1A1D2B] dark:text-white">
+            Today Task
+          </h1>
+          <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5 tabular-nums">
+            {today} · Showing only today&apos;s tasks &amp; pending carry-overs
+          </p>
+        </div>
 
         <button
           onClick={() => onNavigateToView('DAILY_WORKING')}
@@ -247,7 +328,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </div>
 
       {/* Reference-style Underline Tabs */}
-      <div className="flex items-center gap-6 sm:gap-9 border-b border-[#ECEEF5] dark:border-slate-800 text-[13.5px] overflow-x-auto">
+      <div className="flex items-center gap-5 sm:gap-8 border-b border-[#ECEEF5] dark:border-slate-800 text-[13.5px] overflow-x-auto">
         <button
           onClick={() => setActiveTab('ALL')}
           className={`pb-3.5 px-1 flex items-center gap-2 border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
@@ -259,7 +340,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-[#EEEBFF] dark:bg-indigo-950 text-[#6C47FF] dark:text-indigo-300 tabular-nums">
             {String(counts.all).padStart(2, '0')}
           </span>
-          <span>All</span>
+          <span>Today</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('PENDING')}
+          className={`pb-3.5 px-1 flex items-center gap-2 border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+            activeTab === 'PENDING'
+              ? 'border-[#6C47FF] text-[#1A1D2B] dark:text-white font-semibold'
+              : 'border-transparent text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 font-medium'
+          }`}
+        >
+          <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 tabular-nums">
+            {String(counts.pending).padStart(2, '0')}
+          </span>
+          <span>Pending</span>
         </button>
 
         <button
@@ -295,6 +390,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               : 'border-transparent text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 font-medium'
           }`}
         >
+          <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 tabular-nums">
+            {String(counts.completed).padStart(2, '0')}
+          </span>
           <span>Completed</span>
         </button>
       </div>
@@ -329,35 +427,72 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       ) : (
         <div className="space-y-9">
-          {/* Today & Active Tasks */}
+          {/* Today's Tasks Section (or Completed list when Completed tab is active) */}
           <div className="space-y-1">
-            {todayAndActiveTasks.length === 0 ? (
-              <div className="py-8 text-center text-xs text-slate-400">
-                No tasks in this tab right now.
-              </div>
+            {displayedTodayTasks.length === 0 ? (
+              displayedPendingSectionTasks.length === 0 ? (
+                <div className="py-10 text-center space-y-3">
+                  <p className="text-xs sm:text-sm text-slate-400 dark:text-slate-500">
+                    {activeTab === 'COMPLETED'
+                      ? 'No completed tasks yet. Check off any task to move it here.'
+                      : activeTab === 'PENDING'
+                        ? 'No pending tasks right now.'
+                        : counts.completed > 0
+                          ? `All caught up for today! ${counts.completed} completed task${counts.completed === 1 ? ' is' : 's are'} in the Completed tab.`
+                          : 'No tasks scheduled for today.'}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {activeTab !== 'COMPLETED' && counts.completed > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('COMPLETED')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors cursor-pointer"
+                      >
+                        <span>View Completed ({counts.completed})</span>
+                      </button>
+                    )}
+                    {activeTab !== 'COMPLETED' && upcomingCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateToView('CALENDAR')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[#F7F8FC] dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 border border-[#ECEEF5] dark:border-slate-700 transition-colors cursor-pointer"
+                      >
+                        <Calendar className="w-3.5 h-3.5" />
+                        <span>View {upcomingCount} Upcoming</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : activeTab === 'PENDING' ? null : (
+                <div className="py-4 text-xs text-slate-400 dark:text-slate-500">
+                  No new tasks scheduled specifically for today — pending tasks from earlier days are listed below.
+                </div>
+              )
             ) : (
-              todayAndActiveTasks.map(renderChecklistRow)
+              displayedTodayTasks.map(task => renderChecklistRow(task, false))
             )}
           </div>
 
-          {/* Upcoming Tasks Section (matching screenshot's bottom section) */}
-          {upcomingTasks.length > 0 && (
+          {/* Pending Tasks Section (Unfinished tasks carried over from earlier days) */}
+          {displayedPendingSectionTasks.length > 0 && (
             <section className="space-y-3 pt-2">
-              <div className="flex items-center justify-between pb-2.5 border-b border-[#ECEEF5] dark:border-slate-800">
-                <h2 className="text-[17px] font-bold text-[#1A1D2B] dark:text-white tracking-tight">
-                  Upcoming Tasks
-                </h2>
-                <button
-                  onClick={() => onNavigateToView('CALENDAR')}
-                  className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg cursor-pointer"
-                  title="View all upcoming tasks on Calendar"
-                >
-                  <MoreHorizontal className="w-4 h-4" />
-                </button>
+              <div className="flex items-center justify-between pb-2.5 border-b border-amber-200/80 dark:border-amber-900/50">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                  <h2 className="text-[17px] font-bold text-[#1A1D2B] dark:text-white tracking-tight">
+                    Pending
+                  </h2>
+                  <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300 tabular-nums">
+                    {displayedPendingSectionTasks.length}
+                  </span>
+                </div>
+                <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                  Carried over from earlier days
+                </span>
               </div>
 
               <div className="space-y-1">
-                {upcomingTasks.map(renderChecklistRow)}
+                {displayedPendingSectionTasks.map(task => renderChecklistRow(task, true))}
               </div>
             </section>
           )}

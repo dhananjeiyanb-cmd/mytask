@@ -78,10 +78,10 @@ export const RightSchedulePanel: React.FC<RightSchedulePanelProps> = ({
         });
     });
 
-    // 2. Tasks scheduled/due today (that aren't already shown via session)
+    // 2. Tasks scheduled/due today (exclude completed tasks so they stay in Completed tab only)
     const shownTaskIds = new Set(items.map(i => i.task.id));
     tasks
-      .filter(t => !t.isArchived && t.dueDate === today && !shownTaskIds.has(t.id))
+      .filter(t => !t.isArchived && t.status !== 'COMPLETED' && t.dueDate === today && !shownTaskIds.has(t.id))
       .slice(0, 4)
       .forEach(t => {
         items.push({
@@ -89,7 +89,7 @@ export const RightSchedulePanel: React.FC<RightSchedulePanelProps> = ({
           timeLabel: `Due Today · ${t.priority}`,
           title: t.title,
           subtitle: t.assignedTo || t.subcategory || 'Scheduled',
-          badge: t.status === 'COMPLETED' ? 'Done' : 'Scheduled',
+          badge: 'Scheduled',
           task: t
         });
       });

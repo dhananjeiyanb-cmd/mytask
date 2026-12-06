@@ -41,7 +41,7 @@ export const MyTasksView: React.FC<MyTasksViewProps> = ({
     searchQuery,
     category: categoryFilter as any,
     priority: priorityFilter as any,
-    status: statusFilter as any,
+    status: activeTab === 'COMPLETED' ? 'COMPLETED' : (statusFilter as any),
     dueFilter: ['TODAY', 'TOMORROW', 'THIS_WEEK', 'UPCOMING', 'OVERDUE'].includes(activeTab) ? activeTab as any : 'ALL',
     followUpOnly: activeTab === 'FOLLOW_UP'
   };
@@ -50,23 +50,34 @@ export const MyTasksView: React.FC<MyTasksViewProps> = ({
 
   if (activeTab === 'COMPLETED') {
     processedTasks = processedTasks.filter(t => t && t.status === 'COMPLETED');
-  } else if (activeTab === 'ON_HOLD') {
-    processedTasks = processedTasks.filter(t => t && t.status === 'ON_HOLD');
-  } else if (activeTab === 'CRITICAL') {
-    processedTasks = processedTasks.filter(t => t && t.priority === 'CRITICAL');
+  } else {
+    // Move completed tasks exclusively to the Completed tab unless the user explicitly chooses Status: Completed
+    if (statusFilter !== 'COMPLETED') {
+      processedTasks = processedTasks.filter(t => t && t.status !== 'COMPLETED');
+    }
+    if (activeTab === 'ON_HOLD') {
+      processedTasks = processedTasks.filter(t => t && t.status === 'ON_HOLD');
+    } else if (activeTab === 'CRITICAL') {
+      processedTasks = processedTasks.filter(t => t && t.priority === 'CRITICAL');
+    }
   }
 
   const sortedTasks = sortTasksByPriorityAndDate(processedTasks);
 
-  const smartTabs = [
-    { id: 'ALL', label: 'All Tasks', count: safeTasks.filter(t => t && !t.isArchived).length },
-    { id: 'TODAY', label: '📅 Due Today' },
+  const activeNonArchivedCount = safeTasks.filter(t => t && !t.isArchived && t.status !== 'COMPLETED').length;
+  const completedNonArchivedCount = safeTasks.filter(t => t && !t.isArchived && t.status === 'COMPLETED').length;
+  const dueTodayCount = filterTasks(safeTasks, { searchQuery: '', dueFilter: 'TODAY' }).length;
+  const overdueCount = filterTasks(safeTasks, { searchQuery: '', dueFilter: 'OVERDUE' }).length;
+
+  const smartTabs: Array<{ id: string; label: string; count?: number }> = [
+    { id: 'ALL', label: 'All Tasks', count: activeNonArchivedCount },
+    { id: 'TODAY', label: '📅 Due Today', count: dueTodayCount || undefined },
     { id: 'TOMORROW', label: '⏰ Due Tomorrow' },
     { id: 'THIS_WEEK', label: '📆 This Week' },
     { id: 'UPCOMING', label: '🚀 Upcoming' },
-    { id: 'OVERDUE', label: '⚠️ Overdue' },
+    { id: 'OVERDUE', label: '⚠️ Overdue', count: overdueCount || undefined },
     { id: 'FOLLOW_UP', label: '📌 Follow-up' },
-    { id: 'COMPLETED', label: '🟢 Completed' },
+    { id: 'COMPLETED', label: '🟢 Completed', count: completedNonArchivedCount },
     { id: 'ON_HOLD', label: '⏸️ On Hold' },
   ];
 
@@ -99,14 +110,34 @@ export const MyTasksView: React.FC<MyTasksViewProps> = ({
         {smartTabs.map((tab) => (
           <button
             key={tab.id}
-            onClick={() => setActiveTab(tab.id)}
-            className={`px-3.5 py-2 rounded-xl transition-all cursor-pointer shrink-0 ${
+            onClick={() => {
+              setActiveTab(tab.id);
+              if (statusFilter === 'COMPLETED' && tab.id !== 'COMPLETED') {
+                setStatusFilter('ALL');
+              } else if (tab.id === 'COMPLETED' && statusFilter !== 'ALL') {
+                setStatusFilter('ALL');
+              }
+            }}
+            className={`px-3.5 py-2 rounded-xl transition-all cursor-pointer shrink-0 inline-flex items-center gap-1.5 ${
               activeTab === tab.id
                 ? 'bg-indigo-600 text-white font-bold shadow-xs'
-                : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-100'
+                : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
             }`}
           >
-            {tab.label}
+            <span>{tab.label}</span>
+            {typeof tab.count === 'number' && (
+              <span
+                className={`px-1.5 py-0.5 text-[10px] font-bold rounded-full tabular-nums ${
+                  activeTab === tab.id
+                    ? 'bg-white/20 text-white'
+                    : tab.id === 'COMPLETED'
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
+                      : 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {tab.count}
+              </span>
+            )}
           </button>
         ))}
       </div>
