@@ -155,7 +155,12 @@ export const BulkRemindersUploadModal: React.FC<BulkRemindersUploadModalProps> =
       title: '',
       date: '',
       type: defaultType,
-      recurrence: defaultType === 'BIRTHDAY' || defaultType === 'SPECIAL_DAY' ? 'YEARLY' : 'NONE',
+      recurrence:
+        defaultType === 'BIRTHDAY' || defaultType === 'SPECIAL_DAY'
+          ? 'YEARLY'
+          : defaultType === 'BILL'
+          ? 'MONTHLY'
+          : 'NONE',
       relation: '',
       notes: '',
       rawLine: '',
@@ -174,6 +179,8 @@ export const BulkRemindersUploadModal: React.FC<BulkRemindersUploadModalProps> =
         const next: ParsedBulkReminderRow = { ...row, ...patch };
         if (patch.type === 'BIRTHDAY') {
           next.recurrence = 'YEARLY';
+        } else if (patch.type === 'BILL' && next.recurrence === 'NONE') {
+          next.recurrence = 'MONTHLY';
         }
         if (!next.title.trim()) {
           next.error = 'Missing title or name';
@@ -250,7 +257,8 @@ export const BulkRemindersUploadModal: React.FC<BulkRemindersUploadModalProps> =
           type: row.type,
           title: displayTitle,
           personName,
-          relation: row.relation?.trim() || undefined,
+          relation: row.type !== 'BILL' ? row.relation?.trim() || undefined : undefined,
+          billCategory: row.type === 'BILL' ? row.relation?.trim() || undefined : undefined,
           date: row.date,
           endDate: row.endDate && row.endDate > row.date ? row.endDate : undefined,
           allDay: true,
@@ -368,6 +376,7 @@ export const BulkRemindersUploadModal: React.FC<BulkRemindersUploadModalProps> =
                 onChange={(e) => handleDefaultTypeChange(e.target.value as ReminderType)}
                 className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#6C47FF]"
               >
+                <option value="BILL">Bill (Monthly / Bi-Monthly / Yearly)</option>
                 <option value="SPECIAL_DAY">Special Day (Yearly)</option>
                 <option value="BIRTHDAY">Birthday (Yearly)</option>
                 <option value="GENERAL">General Reminder</option>
@@ -559,6 +568,7 @@ export const BulkRemindersUploadModal: React.FC<BulkRemindersUploadModalProps> =
                             }
                             className="w-full px-2 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:border-[#6C47FF]"
                           >
+                            <option value="BILL">Bill</option>
                             <option value="SPECIAL_DAY">Special Day</option>
                             <option value="BIRTHDAY">Birthday</option>
                             <option value="GENERAL">General</option>
@@ -575,11 +585,14 @@ export const BulkRemindersUploadModal: React.FC<BulkRemindersUploadModalProps> =
                             }
                             className="w-full px-2 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white disabled:opacity-60 focus:outline-none focus:border-[#6C47FF]"
                           >
-                            <option value="YEARLY">Yearly</option>
-                            <option value="NONE">One-time</option>
                             <option value="MONTHLY">Monthly</option>
+                            <option value="BI_MONTHLY">Bi-Monthly</option>
+                            <option value="QUARTERLY">Quarterly</option>
+                            <option value="HALF_YEARLY">Half-Yearly</option>
+                            <option value="YEARLY">Yearly</option>
                             <option value="WEEKLY">Weekly</option>
                             <option value="DAILY">Daily</option>
+                            <option value="NONE">One-time</option>
                           </select>
                         </td>
                         <td className="py-1.5 px-2">

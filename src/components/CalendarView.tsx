@@ -15,19 +15,27 @@ import {
   Search,
   CheckSquare,
   ArrowRight,
-  Droplets
+  Droplets,
+  Receipt,
+  Cake,
+  Star,
+  Bell,
+  CalendarCheck
 } from 'lucide-react';
-import { Task, TaskStatus, MainCategory, CustomCategoryItem, HabitItem, HabitLog, WaterLog } from '../types';
+import { Task, TaskStatus, MainCategory, CustomCategoryItem, HabitItem, HabitLog, WaterLog, ReminderItem } from '../types';
 import { getTodayFormatted, getPriorityBadgeStyle, getPriorityCardStyle, getAllCategories } from '../utils/taskUtils';
 import { isHabitScheduledForDate } from '../utils/habitUtils';
+import { doesReminderOccurOnDate, REMINDER_RECURRENCE_SHORT_LABELS } from '../utils/reminderUtils';
 
 interface CalendarViewProps {
   tasks?: Task[];
+  reminders?: ReminderItem[];
   habits?: HabitItem[];
   habitLogs?: HabitLog[];
   waterLogs?: WaterLog[];
   waterTargetMl?: number;
   onOpenHabitTracker?: () => void;
+  onOpenReminders?: () => void;
   onSelectTask: (task: Task) => void;
   onUpdateStatus?: (taskId: string, newStatus: TaskStatus) => void;
   onQuickAddForDate?: (dateStr: string) => void;
@@ -37,11 +45,13 @@ interface CalendarViewProps {
 
 export const CalendarView: React.FC<CalendarViewProps> = ({
   tasks = [],
+  reminders = [],
   habits = [],
   habitLogs = [],
   waterLogs = [],
   waterTargetMl = 2500,
   onOpenHabitTracker,
+  onOpenReminders,
   onSelectTask,
   onUpdateStatus,
   onQuickAddForDate,
@@ -51,6 +61,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const allCategories = getAllCategories(customCategories);
   const todayStr = getTodayFormatted();
   const safeTasks = tasks || [];
+  const safeReminders = reminders || [];
 
   const [currentDate, setCurrentDate] = useState(new Date());
   const [selectedDateStr, setSelectedDateStr] = useState<string>(todayStr);
@@ -158,6 +169,42 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       return true;
     });
   };
+
+  // Helper to get Bills, Birthdays, Special Days & Reminders occurring on a given date (supports Monthly, Bi-Monthly, Quarterly, Half-Yearly, Yearly)
+  const getRemindersForDate = (dateStr: string) => {
+    return safeReminders.filter((r) => {
+      if (!r || r.isCompleted) return false;
+      if (!doesReminderOccurOnDate(r, dateStr)) return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const hay = [r.title, r.personName, r.billCategory, r.amount, r.relation, r.notes]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  };
+
+  // Get reminders occurring on any day of the currently displayed month
+  const getRemindersForCurrentMonth = (): Array<{ reminder: ReminderItem; dateStr: string }> => {
+    const matches: Array<{ reminder: ReminderItem; dateStr: string }> = [];
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const dayItems = getRemindersForDate(dateStr);
+      for (const rem of dayItems) {
+        matches.push({ reminder: rem, dateStr });
+      }
+    }
+    return matches;
+  };
+
+  const selectedDateReminders = getRemindersForDate(selectedDateStr);
+  const sideListReminders =
+    filterMode === 'SELECTED_DATE'
+      ? selectedDateReminders.map((r) => ({ reminder: r, dateStr: selectedDateStr }))
+      : getRemindersForCurrentMonth();
 
   // Get tasks to display on the side list
   const sideListTasks = filterMode === 'SELECTED_DATE'
@@ -334,9 +381,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               const isSelected = dateStr === selectedDateStr;
               const dayNum = dateStr.split('-')[2];
               const dateTasks = getTasksForDate(dateStr);
+              const dateReminders = getRemindersForDate(dateStr);
+              const totalCellItems = dateTasks.length + dateReminders.length;
 
               const hasCritical = dateTasks.some(t => t.priority === 'CRITICAL');
               const hasHigh = dateTasks.some(t => t.priority === 'HIGH');
+              const hasBill = dateReminders.some(r => r.type === 'BILL');
 
               return (
                 <div
@@ -350,7 +400,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         : 'bg-slate-50/60 dark:bg-slate-900/40 border-slate-200 dark:border-slate-800/80 hover:bg-slate-100/80 dark:hover:bg-slate-800'
                   }`}
                 >
-                  {/* Top Bar: Day Number & Task Badge */}
+                  {/* Top Bar: Day Number & Task/Reminder Badge */}
                   <div className="flex items-center justify-between">
                     <span className={`text-xs font-bold w-5 h-5 flex items-center justify-center rounded-full ${
                       isSelected
@@ -362,22 +412,41 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       {parseInt(dayNum, 10)}
                     </span>
 
-                    {dateTasks.length > 0 && (
+                    {totalCellItems > 0 && (
                       <span className={`text-[10px] font-extrabold px-1.5 py-0.2 rounded-full ${
                         hasCritical 
                           ? 'bg-red-500 text-white' 
-                          : hasHigh 
-                            ? 'bg-amber-500 text-white' 
-                            : 'bg-indigo-600 text-white'
+                          : hasBill
+                            ? 'bg-teal-600 text-white'
+                            : hasHigh 
+                              ? 'bg-amber-500 text-white' 
+                              : 'bg-indigo-600 text-white'
                       }`}>
-                        {dateTasks.length}
+                        {totalCellItems}
                       </span>
                     )}
                   </div>
 
-                  {/* Task Previews */}
+                  {/* Bills, Reminders & Task Previews */}
                   <div className="flex-1 overflow-y-auto space-y-1 my-1 custom-scrollbar">
-                    {dateTasks.slice(0, 2).map((t) => (
+                    {dateReminders.slice(0, 2).map((r) => (
+                      <div
+                        key={`rem-${r.id}`}
+                        className={`px-1 py-0.5 rounded text-[9px] font-semibold truncate ${
+                          r.type === 'BILL'
+                            ? 'bg-teal-600/90 text-white'
+                            : r.type === 'BIRTHDAY'
+                            ? 'bg-rose-500/90 text-white'
+                            : r.type === 'SPECIAL_DAY'
+                            ? 'bg-amber-500/90 text-white'
+                            : 'bg-purple-500/90 text-white'
+                        }`}
+                        title={`${r.type === 'BILL' ? 'Bill: ' : ''}${r.title}${r.amount ? ` (${r.amount})` : ''}`}
+                      >
+                        {r.type === 'BILL' ? `₹ ${r.title}` : r.title}
+                      </div>
+                    ))}
+                    {dateTasks.slice(0, Math.max(0, 2 - Math.min(2, dateReminders.length))).map((t) => (
                       <div
                         key={t.id}
                         className={`px-1 py-0.5 rounded text-[9px] font-semibold truncate ${
@@ -392,15 +461,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         {t.title}
                       </div>
                     ))}
-                    {dateTasks.length > 2 && (
+                    {totalCellItems > 2 && (
                       <div className="text-[9px] font-bold text-slate-500 dark:text-slate-400 pl-0.5">
-                        +{dateTasks.length - 2} more
+                        +{totalCellItems - 2} more
                       </div>
                     )}
                   </div>
 
                   {/* Indicator footer */}
                   <div className="flex items-center justify-end gap-1">
+                    {hasBill && <span className="w-1.5 h-1.5 rounded-full bg-teal-500" title="Recurring bill due" />}
                     {hasCritical && <span className="w-1.5 h-1.5 rounded-full bg-red-500" />}
                     {hasHigh && <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />}
                   </div>
@@ -422,6 +492,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               </span>
               <span className="text-xs font-bold bg-white/20 text-white px-2.5 py-0.5 rounded-full">
                 {getTasksForDate(selectedDateStr).length} Task{getTasksForDate(selectedDateStr).length === 1 ? '' : 's'}
+                {selectedDateReminders.length > 0 ? ` · ${selectedDateReminders.length} Bill/Rem` : ''}
               </span>
             </div>
 
@@ -429,16 +500,27 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               {formatReadableDate(selectedDateStr)}
             </h2>
 
-            {/* Quick Add Button for this date */}
-            {onQuickAddForDate && (
-              <button
-                onClick={() => onQuickAddForDate(selectedDateStr)}
-                className="w-full py-2.5 px-4 bg-white hover:bg-slate-50 text-indigo-900 rounded-xl text-xs font-bold shadow-md flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-[0.99] mt-2"
-              >
-                <Plus className="w-4 h-4 text-indigo-600 font-bold" />
-                <span>Add Task for {selectedDateStr.split('-').slice(1).join('/')}</span>
-              </button>
-            )}
+            {/* Quick Add Buttons for this date */}
+            <div className="flex items-center gap-2 mt-2">
+              {onQuickAddForDate && (
+                <button
+                  onClick={() => onQuickAddForDate(selectedDateStr)}
+                  className="flex-1 py-2.5 px-3 bg-white hover:bg-slate-50 text-indigo-900 rounded-xl text-xs font-bold shadow-md flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-[0.99]"
+                >
+                  <Plus className="w-4 h-4 text-indigo-600 font-bold" />
+                  <span>Add Task ({selectedDateStr.split('-').slice(1).join('/')})</span>
+                </button>
+              )}
+              {onOpenReminders && (
+                <button
+                  onClick={onOpenReminders}
+                  className="py-2.5 px-3 bg-white/15 hover:bg-white/25 text-white border border-white/25 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all whitespace-nowrap"
+                >
+                  <Receipt className="w-3.5 h-3.5" />
+                  <span>Bills &amp; Reminders</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Habit & Hydration Summary for Selected Date */}
@@ -477,7 +559,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
               }`}
             >
-              Selected Date ({getTasksForDate(selectedDateStr).length})
+              Selected Date ({getTasksForDate(selectedDateStr).length + selectedDateReminders.length})
             </button>
             <button
               onClick={() => setFilterMode('ALL_MONTH')}
@@ -487,9 +569,95 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
               }`}
             >
-              All Month Tasks
+              All Month ({sideListTasks.length + (filterMode === 'ALL_MONTH' ? sideListReminders.length : getRemindersForCurrentMonth().length)})
             </button>
           </div>
+
+          {/* Recurring Bills & Reminders for Selected Date / Month */}
+          {sideListReminders.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400 flex items-center gap-1.5">
+                  <Receipt className="w-3.5 h-3.5" />
+                  Bills &amp; Reminders ({sideListReminders.length})
+                </span>
+                {onOpenReminders && (
+                  <button
+                    type="button"
+                    onClick={onOpenReminders}
+                    className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                  >
+                    Manage Reminders
+                  </button>
+                )}
+              </div>
+              <div className="space-y-2 max-h-56 overflow-y-auto custom-scrollbar pr-1">
+                {sideListReminders.map(({ reminder, dateStr }) => {
+                  const isBill = reminder.type === 'BILL';
+                  const isBday = reminder.type === 'BIRTHDAY';
+                  const isSpl = reminder.type === 'SPECIAL_DAY';
+                  return (
+                    <div
+                      key={`${reminder.id}-${dateStr}`}
+                      onClick={onOpenReminders}
+                      className={`p-3 rounded-xl border transition-all cursor-pointer flex items-start gap-2.5 ${
+                        isBill
+                          ? 'bg-teal-50/70 dark:bg-teal-950/30 border-teal-200 dark:border-teal-800/70 hover:border-teal-400'
+                          : isBday
+                          ? 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/70 hover:border-rose-400'
+                          : isSpl
+                          ? 'bg-amber-50/70 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/70 hover:border-amber-400'
+                          : 'bg-purple-50/70 dark:bg-purple-950/30 border-purple-200 dark:border-purple-800/70 hover:border-purple-400'
+                      }`}
+                    >
+                      <div className="mt-0.5 shrink-0">
+                        {isBill ? (
+                          <Receipt className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                        ) : isBday ? (
+                          <Cake className="w-4 h-4 text-rose-500" />
+                        ) : isSpl ? (
+                          <Star className="w-4 h-4 text-amber-500" />
+                        ) : (
+                          <Bell className="w-4 h-4 text-purple-600 dark:text-purple-400" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                            {isBday ? reminder.personName || reminder.title : reminder.title}
+                          </h4>
+                          {reminder.amount && (
+                            <span className="text-[11px] font-bold text-teal-700 dark:text-teal-300 tabular-nums shrink-0">
+                              {reminder.amount}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 tabular-nums">
+                          <span>{dateStr}</span>
+                          <span>·</span>
+                          <span className="font-medium">
+                            {REMINDER_RECURRENCE_SHORT_LABELS[reminder.recurrence] || reminder.recurrence}
+                          </span>
+                          {reminder.billCategory && (
+                            <>
+                              <span>·</span>
+                              <span>{reminder.billCategory}</span>
+                            </>
+                          )}
+                          {reminder.googleCalendarEventId && (
+                            <span className="inline-flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400 font-semibold ml-auto">
+                              <CalendarCheck className="w-3 h-3" />
+                              Synced
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Side Task Cards List */}
           <div className="space-y-3 max-h-[500px] overflow-y-auto custom-scrollbar pr-1">

@@ -498,7 +498,7 @@
         },
         "type": {
           "type": "string",
-          "enum": ["BIRTHDAY", "SPECIAL_DAY", "GENERAL"]
+          "enum": ["BILL", "BIRTHDAY", "SPECIAL_DAY", "GENERAL"]
         },
         "title": {
           "type": "string",
@@ -510,6 +510,18 @@
           "maxLength": 200
         },
         "relation": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "billCategory": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "amount": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "consumerNumber": {
           "type": "string",
           "maxLength": 120
         },
@@ -531,7 +543,7 @@
         },
         "recurrence": {
           "type": "string",
-          "enum": ["YEARLY", "NONE", "DAILY", "WEEKLY", "MONTHLY"]
+          "enum": ["YEARLY", "NONE", "DAILY", "WEEKLY", "MONTHLY", "BI_MONTHLY", "QUARTERLY", "HALF_YEARLY"]
         },
         "popupMinutesBefore": {
           "type": "number"

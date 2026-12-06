@@ -283,9 +283,17 @@ export interface TaskFilterOptions {
   followUpOnly?: boolean;
 }
 
-export type ReminderType = 'BIRTHDAY' | 'SPECIAL_DAY' | 'GENERAL';
+export type ReminderType = 'BILL' | 'BIRTHDAY' | 'SPECIAL_DAY' | 'GENERAL';
 
-export type ReminderRecurrence = 'YEARLY' | 'NONE' | 'DAILY' | 'WEEKLY' | 'MONTHLY';
+export type ReminderRecurrence =
+  | 'YEARLY'
+  | 'NONE'
+  | 'DAILY'
+  | 'WEEKLY'
+  | 'MONTHLY'
+  | 'BI_MONTHLY'
+  | 'QUARTERLY'
+  | 'HALF_YEARLY';
 
 export interface ReminderItem {
   id: string;
@@ -293,10 +301,13 @@ export interface ReminderItem {
   title: string;
   personName?: string;
   relation?: string;
-  date: string;           // YYYY-MM-DD (birth date for BIRTHDAY, event date for SPECIAL_DAY / GENERAL)
+  billCategory?: string;    // e.g., Phone Bill, EB Bill, LIC / Insurance
+  amount?: string;          // Optional bill amount e.g. "₹1,200"
+  consumerNumber?: string;  // Optional policy/service/account number
+  date: string;           // YYYY-MM-DD (birth date for BIRTHDAY, due date for BILL, event date for SPECIAL_DAY / GENERAL)
   endDate?: string;       // Optional YYYY-MM-DD for multi-day SPECIAL_DAY / GENERAL reminders
   time?: string;          // HH:mm (optional, default 09:00)
-  allDay?: boolean;       // Default true for BIRTHDAY & SPECIAL_DAY
+  allDay?: boolean;       // Default true for BILL, BIRTHDAY & SPECIAL_DAY
   recurrence: ReminderRecurrence;
   popupMinutesBefore?: number;
   sendEmailReminder?: boolean;

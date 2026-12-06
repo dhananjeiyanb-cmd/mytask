@@ -18,7 +18,8 @@ import {
   Clock,
   Repeat,
   User,
-  Star
+  Star,
+  Receipt
 } from 'lucide-react';
 import {
   Task,
@@ -33,7 +34,8 @@ import {
   getNextBirthdayDate,
   getReminderOccurrenceInfo,
   formatReminderMonthDay,
-  formatReminderFullDate
+  formatReminderFullDate,
+  REMINDER_RECURRENCE_SHORT_LABELS
 } from '../utils/reminderUtils';
 import {
   initCalendarAuth,
@@ -78,13 +80,7 @@ const LEAD_TIME_OPTIONS = [
   { value: 2880, label: '2 days before' }
 ];
 
-const RECURRENCE_LABELS: Record<ReminderRecurrence, string> = {
-  NONE: 'One-time',
-  DAILY: 'Daily',
-  WEEKLY: 'Weekly',
-  MONTHLY: 'Monthly',
-  YEARLY: 'Yearly'
-};
+const RECURRENCE_LABELS: Record<ReminderRecurrence, string> = REMINDER_RECURRENCE_SHORT_LABELS;
 
 export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
   tasks,
@@ -139,6 +135,9 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
   const [remPopupMinutes, setRemPopupMinutes] = useState<number>(30);
   const [remEmailAlert, setRemEmailAlert] = useState<boolean>(false);
   const [remNotes, setRemNotes] = useState('');
+  const [remBillCategory, setRemBillCategory] = useState('');
+  const [remAmount, setRemAmount] = useState('');
+  const [remConsumerNumber, setRemConsumerNumber] = useState('');
   const [remSubTabId, setRemSubTabId] = useState<string>('');
   const [remSyncGoogle, setRemSyncGoogle] = useState<boolean>(true);
   const [isSavingReminder, setIsSavingReminder] = useState(false);
@@ -250,7 +249,7 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
     const q = searchQuery.trim().toLowerCase();
     const filtered = q
       ? base.filter((r) =>
-          [r.title, r.personName, r.relation, r.notes, r.date]
+          [r.title, r.personName, r.relation, r.billCategory, r.amount, r.consumerNumber, r.notes, r.date]
             .filter(Boolean)
             .join(' ')
             .toLowerCase()
@@ -356,17 +355,21 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
   // Reminder Modal open/submit
   const openCreateReminderModal = (presetType: ReminderType = 'GENERAL') => {
     const isCelebration = presetType === 'BIRTHDAY' || presetType === 'SPECIAL_DAY';
+    const isBill = presetType === 'BILL';
     setEditingReminder(null);
     setRemType(presetType);
     setRemTitle('');
     setRemPersonName(presetType === 'BIRTHDAY' && activeSubTab ? activeSubTab.name : '');
     setRemRelation(presetType === 'BIRTHDAY' && activeSubTab?.description ? activeSubTab.description : '');
+    setRemBillCategory('');
+    setRemAmount('');
+    setRemConsumerNumber('');
     setRemDate(getLocalTodayDateStr());
     setRemEndDate('');
-    setRemAllDay(isCelebration);
+    setRemAllDay(isCelebration || isBill);
     setRemTime('09:00');
-    setRemRecurrence(isCelebration ? 'YEARLY' : 'NONE');
-    setRemPopupMinutes(isCelebration ? 1440 : 30);
+    setRemRecurrence(isCelebration ? 'YEARLY' : isBill ? 'MONTHLY' : 'NONE');
+    setRemPopupMinutes(isCelebration || isBill ? 1440 : 30);
     setRemEmailAlert(false);
     setRemNotes('');
     setRemSubTabId(activeSubTab ? activeSubTab.id : personalSubTabs[0]?.id || '');
@@ -376,20 +379,24 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
 
   const openEditReminderModal = (item: ReminderItem) => {
     const isCelebration = item.type === 'BIRTHDAY' || item.type === 'SPECIAL_DAY';
+    const isBill = item.type === 'BILL';
     setEditingReminder(item);
     setRemType(item.type);
     setRemTitle(item.title || '');
     setRemPersonName(item.personName || '');
     setRemRelation(item.relation || '');
+    setRemBillCategory(item.billCategory || '');
+    setRemAmount(item.amount || '');
+    setRemConsumerNumber(item.consumerNumber || '');
     setRemDate(item.date || getLocalTodayDateStr());
     setRemEndDate(item.endDate || '');
-    setRemAllDay(item.allDay !== undefined ? item.allDay : isCelebration);
+    setRemAllDay(item.allDay !== undefined ? item.allDay : isCelebration || isBill);
     setRemTime(item.time || '09:00');
-    setRemRecurrence(item.recurrence || (isCelebration ? 'YEARLY' : 'NONE'));
+    setRemRecurrence(item.recurrence || (isCelebration ? 'YEARLY' : isBill ? 'MONTHLY' : 'NONE'));
     setRemPopupMinutes(
       typeof item.popupMinutesBefore === 'number'
         ? item.popupMinutesBefore
-        : isCelebration
+        : isCelebration || isBill
         ? 1440
         : 30
     );
@@ -413,6 +420,13 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
       setRemRecurrence('YEARLY');
       setRemAllDay(true);
       if (remPopupMinutes < 60) setRemPopupMinutes(1440);
+    } else if (nextType === 'BILL') {
+      if (remRecurrence === 'NONE' || remRecurrence === 'DAILY') {
+        setRemRecurrence('MONTHLY');
+      }
+      setRemAllDay(true);
+      setRemEndDate('');
+      if (remPopupMinutes < 60) setRemPopupMinutes(1440);
     } else {
       setRemRecurrence('NONE');
       setRemAllDay(false);
@@ -435,7 +449,10 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
       return;
     }
     if (!cleanTitle) {
-      onShowToast('Please enter a reminder title.', 'error');
+      onShowToast(
+        remType === 'BILL' ? 'Please enter a bill name (e.g., Phone Bill, EB Bill, LIC).' : 'Please enter a reminder title.',
+        'error'
+      );
       return;
     }
     if (!remDate) {
@@ -452,7 +469,8 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
       }
 
       const nowIso = new Date().toISOString();
-      const hasMultiDayEnd = remType !== 'BIRTHDAY' && Boolean(remEndDate && remEndDate > remDate);
+      const hasMultiDayEnd =
+        remType !== 'BIRTHDAY' && remType !== 'BILL' && Boolean(remEndDate && remEndDate > remDate);
       const payload: ReminderItem = {
         id: editingReminder?.id || `REM_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         type: remType,
@@ -462,6 +480,9 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
           remType === 'BIRTHDAY' || remType === 'SPECIAL_DAY'
             ? remRelation.trim() || undefined
             : undefined,
+        billCategory: remType === 'BILL' ? remBillCategory.trim() || undefined : undefined,
+        amount: remType === 'BILL' ? remAmount.trim() || undefined : undefined,
+        consumerNumber: remType === 'BILL' ? remConsumerNumber.trim() || undefined : undefined,
         date: remDate,
         endDate: hasMultiDayEnd ? remEndDate : undefined,
         time: remAllDay ? undefined : remTime || '09:00',
@@ -992,6 +1013,12 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
             </h2>
             <div className="flex items-center gap-3">
               <button
+                onClick={() => openCreateReminderModal('BILL')}
+                className="text-xs font-semibold text-teal-600 dark:text-teal-400 hover:underline cursor-pointer"
+              >
+                + Bill
+              </button>
+              <button
                 onClick={() => openCreateReminderModal('BIRTHDAY')}
                 className="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
               >
@@ -1011,6 +1038,7 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
               {activeReminders.map(({ item, info }) => {
                 const isBirthday = item.type === 'BIRTHDAY';
                 const isSpecialDay = item.type === 'SPECIAL_DAY';
+                const isBill = item.type === 'BILL';
                 const isSyncingRow = Boolean(syncingIds[item.id]);
                 const subTabLabel = item.personalSubTabId
                   ? subTabNameMap.get(item.personalSubTabId)
@@ -1022,6 +1050,11 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
                   if (info.turningAge) metaParts.push(`Turning ${info.turningAge}`);
                   if (item.relation) metaParts.push(item.relation);
                   metaParts.push('Yearly');
+                } else if (isBill) {
+                  if (item.billCategory) metaParts.push(item.billCategory);
+                  if (item.amount) metaParts.push(item.amount);
+                  if (item.consumerNumber) metaParts.push(`ID: ${item.consumerNumber}`);
+                  metaParts.push(RECURRENCE_LABELS[item.recurrence] || 'Monthly');
                 } else if (isSpecialDay) {
                   metaParts.push(
                     item.recurrence === 'YEARLY'
@@ -1053,6 +1086,10 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
                         <div className="mt-0.5 w-7 h-7 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
                           <Cake className="w-3.5 h-3.5" />
                         </div>
+                      ) : isBill ? (
+                        <div className="mt-0.5 w-7 h-7 rounded-lg bg-teal-50 dark:bg-teal-950/40 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
+                          <Receipt className="w-3.5 h-3.5" />
+                        </div>
                       ) : isSpecialDay ? (
                         <div className="mt-0.5 w-7 h-7 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
                           <Star className="w-3.5 h-3.5" />
@@ -1071,7 +1108,13 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
                             {isBirthday ? item.personName || item.title : item.title}
                           </span>
                           <span className="text-[11px] font-medium text-slate-400">
-                            {isBirthday ? 'Birthday' : isSpecialDay ? 'Special Day' : 'Reminder'}
+                            {isBirthday
+                              ? 'Birthday'
+                              : isBill
+                              ? 'Bill'
+                              : isSpecialDay
+                              ? 'Special Day'
+                              : 'Reminder'}
                           </span>
                         </div>
                         <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
@@ -1314,6 +1357,8 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
               <div className="flex items-center gap-2">
                 {remType === 'BIRTHDAY' ? (
                   <Cake className="w-4 h-4 text-[#6C47FF]" />
+                ) : remType === 'BILL' ? (
+                  <Receipt className="w-4 h-4 text-teal-600" />
                 ) : remType === 'SPECIAL_DAY' ? (
                   <Star className="w-4 h-4 text-amber-500" />
                 ) : (
@@ -1335,8 +1380,8 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
               onSubmit={handleSubmitReminder}
               className="overflow-y-auto p-5 space-y-4 custom-scrollbar"
             >
-              {/* 3-Way Type Switcher */}
-              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80">
+              {/* 4-Way Type Switcher */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80">
                 <button
                   type="button"
                   onClick={() => handleSwitchReminderType('GENERAL')}
@@ -1351,6 +1396,18 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => handleSwitchReminderType('BILL')}
+                  className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    remType === 'BILL'
+                      ? 'bg-white dark:bg-slate-900 text-teal-600 dark:text-teal-400 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  <Receipt className="w-3.5 h-3.5" />
+                  Bill
+                </button>
+                <button
+                  type="button"
                   onClick={() => handleSwitchReminderType('SPECIAL_DAY')}
                   className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                     remType === 'SPECIAL_DAY'
@@ -1359,7 +1416,7 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
                   }`}
                 >
                   <Star className="w-3.5 h-3.5" />
-                  Special Day
+                  Special
                 </button>
                 <button
                   type="button"
@@ -1446,6 +1503,74 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
                     )}
                   </div>
                 </>
+              ) : remType === 'BILL' ? (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Bill Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={remTitle}
+                        onChange={(e) => setRemTitle(e.target.value)}
+                        placeholder="e.g., Phone Bill, EB Bill, LIC Premium"
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#6C47FF]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Bill Category
+                      </label>
+                      <input
+                        type="text"
+                        value={remBillCategory}
+                        onChange={(e) => setRemBillCategory(e.target.value)}
+                        placeholder="e.g., Telecom, Electricity, Insurance"
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#6C47FF]"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Due Date *
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={remDate}
+                        onChange={(e) => setRemDate(e.target.value)}
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#6C47FF] tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Amount (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={remAmount}
+                        onChange={(e) => setRemAmount(e.target.value)}
+                        placeholder="e.g., ₹1,200"
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#6C47FF]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Consumer / Policy No.
+                      </label>
+                      <input
+                        type="text"
+                        value={remConsumerNumber}
+                        onChange={(e) => setRemConsumerNumber(e.target.value)}
+                        placeholder="Optional ID"
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#6C47FF]"
+                      />
+                    </div>
+                  </div>
+                </>
               ) : (
                 <>
                   <div>
@@ -1508,40 +1633,29 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
                   </select>
                 </div>
 
-                {!remAllDay ? (
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      Time
-                    </label>
-                    <input
-                      type="time"
-                      value={remTime}
-                      onChange={(e) => setRemTime(e.target.value)}
-                      className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 tabular-nums"
-                    />
-                  </div>
-                ) : (
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      <span className="inline-flex items-center gap-1">
-                        <Repeat className="w-3 h-3" />
-                        Repeat
-                      </span>
-                    </label>
-                    <select
-                      value={remType === 'BIRTHDAY' ? 'YEARLY' : remRecurrence}
-                      disabled={remType === 'BIRTHDAY' || multiDaySpanCount > 1}
-                      onChange={(e) => setRemRecurrence(e.target.value as ReminderRecurrence)}
-                      className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
-                    >
-                      <option value="NONE">One-time</option>
-                      <option value="DAILY">Daily</option>
-                      <option value="WEEKLY">Weekly</option>
-                      <option value="MONTHLY">Monthly</option>
-                      <option value="YEARLY">Yearly</option>
-                    </select>
-                  </div>
-                )}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    <span className="inline-flex items-center gap-1">
+                      <Repeat className="w-3 h-3" />
+                      Repeat
+                    </span>
+                  </label>
+                  <select
+                    value={remType === 'BIRTHDAY' ? 'YEARLY' : remRecurrence}
+                    disabled={remType === 'BIRTHDAY' || multiDaySpanCount > 1}
+                    onChange={(e) => setRemRecurrence(e.target.value as ReminderRecurrence)}
+                    className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                  >
+                    <option value="NONE">One-time</option>
+                    <option value="DAILY">Daily</option>
+                    <option value="WEEKLY">Weekly</option>
+                    <option value="MONTHLY">Monthly</option>
+                    <option value="BI_MONTHLY">Bi-Monthly (Every 2 Months)</option>
+                    <option value="QUARTERLY">Quarterly (Every 3 Months)</option>
+                    <option value="HALF_YEARLY">Half-Yearly (Every 6 Months)</option>
+                    <option value="YEARLY">Yearly</option>
+                  </select>
+                </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
@@ -1560,6 +1674,20 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
                   </select>
                 </div>
               </div>
+
+              {!remAllDay && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Time
+                  </label>
+                  <input
+                    type="time"
+                    value={remTime}
+                    onChange={(e) => setRemTime(e.target.value)}
+                    className="w-full sm:w-44 px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 tabular-nums"
+                  />
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">

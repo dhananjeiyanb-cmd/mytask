@@ -213,13 +213,16 @@ export interface AppPrefsRecord {
   updatedAt?: string;
 }
 
-const VALID_REMINDER_TYPES = new Set<ReminderType>(['BIRTHDAY', 'SPECIAL_DAY', 'GENERAL']);
+const VALID_REMINDER_TYPES = new Set<ReminderType>(['BILL', 'BIRTHDAY', 'SPECIAL_DAY', 'GENERAL']);
 const VALID_REMINDER_RECURRENCES = new Set<ReminderRecurrence>([
   'YEARLY',
   'NONE',
   'DAILY',
   'WEEKLY',
-  'MONTHLY'
+  'MONTHLY',
+  'BI_MONTHLY',
+  'QUARTERLY',
+  'HALF_YEARLY'
 ]);
 
 // Track known server-persisted doc IDs to cleanly dispatch create vs update
@@ -600,9 +603,11 @@ const buildReminderPayload = (
     ? reminder.recurrence
     : type === 'BIRTHDAY' || type === 'SPECIAL_DAY'
     ? 'YEARLY'
+    : type === 'BILL'
+    ? 'MONTHLY'
     : 'NONE';
   const personName = typeof reminder.personName === 'string' ? clampStr(reminder.personName, 200).trim() : '';
-  const fallbackTitle = type === 'BIRTHDAY' && personName ? `${personName}'s Birthday` : 'Reminder';
+  const fallbackTitle = type === 'BIRTHDAY' && personName ? `${personName}'s Birthday` : type === 'BILL' ? 'Bill Reminder' : 'Reminder';
   const title = clampStr(reminder.title, 300).trim() || fallbackTitle;
   const date = clampStr(reminder.date, 32).trim() || new Date().toISOString().split('T')[0];
 
@@ -622,6 +627,9 @@ const buildReminderPayload = (
 
   if (typeof reminder.personName === 'string') payload.personName = clampStr(reminder.personName, 200);
   if (typeof reminder.relation === 'string') payload.relation = clampStr(reminder.relation, 120);
+  if (typeof reminder.billCategory === 'string') payload.billCategory = clampStr(reminder.billCategory, 100);
+  if (typeof reminder.amount === 'string') payload.amount = clampStr(reminder.amount, 64);
+  if (typeof reminder.consumerNumber === 'string') payload.consumerNumber = clampStr(reminder.consumerNumber, 120);
   if (typeof reminder.endDate === 'string') payload.endDate = clampStr(reminder.endDate, 32);
   if (typeof reminder.time === 'string') payload.time = clampStr(reminder.time, 16);
   if (typeof reminder.allDay === 'boolean') payload.allDay = reminder.allDay;

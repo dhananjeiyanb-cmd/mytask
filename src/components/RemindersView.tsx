@@ -18,7 +18,8 @@ import {
   Repeat,
   Clock,
   Star,
-  Upload
+  Upload,
+  Receipt
 } from 'lucide-react';
 import { ReminderItem, ReminderRecurrence, ReminderType, PersonalSubTab } from '../types';
 import {
@@ -26,7 +27,9 @@ import {
   getNextBirthdayDate,
   getReminderOccurrenceInfo,
   formatReminderMonthDay,
-  formatReminderFullDate
+  formatReminderFullDate,
+  REMINDER_RECURRENCE_LABELS,
+  REMINDER_RECURRENCE_SHORT_LABELS
 } from '../utils/reminderUtils';
 import {
   initCalendarAuth,
@@ -60,7 +63,7 @@ interface RemindersViewProps {
   onShowToast: (message: string, type: 'success' | 'info' | 'error') => void;
 }
 
-type FilterTab = 'ALL' | 'BIRTHDAY' | 'SPECIAL_DAY' | 'GENERAL' | 'SYNCED';
+type FilterTab = 'ALL' | 'BILL' | 'SPECIAL_DAY' | 'BIRTHDAY' | 'GENERAL' | 'SYNCED';
 
 const LEAD_TIME_OPTIONS = [
   { value: 0, label: 'At event time' },
@@ -68,16 +71,36 @@ const LEAD_TIME_OPTIONS = [
   { value: 30, label: '30 minutes before' },
   { value: 60, label: '1 hour before' },
   { value: 1440, label: '1 day before' },
-  { value: 2880, label: '2 days before' }
+  { value: 2880, label: '2 days before' },
+  { value: 4320, label: '3 days before' }
 ];
 
-const RECURRENCE_LABELS: Record<ReminderRecurrence, string> = {
-  NONE: 'One-time',
-  DAILY: 'Daily',
-  WEEKLY: 'Weekly',
-  MONTHLY: 'Monthly',
-  YEARLY: 'Yearly'
-};
+const QUICK_BILL_PRESETS: Array<{
+  title: string;
+  billCategory: string;
+  recurrence: ReminderRecurrence;
+  label: string;
+}> = [
+  { title: 'Phone Bill', billCategory: 'Phone Bill', recurrence: 'MONTHLY', label: 'Phone Bill · Monthly' },
+  { title: 'EB Bill', billCategory: 'EB Bill', recurrence: 'BI_MONTHLY', label: 'EB Bill · Bi-Monthly' },
+  { title: 'LIC Premium', billCategory: 'LIC / Insurance', recurrence: 'YEARLY', label: 'LIC · Yearly' },
+  { title: 'Broadband / Wi-Fi', billCategory: 'Broadband / Wi-Fi', recurrence: 'MONTHLY', label: 'Wi-Fi · Monthly' },
+  { title: 'Gas / Water Bill', billCategory: 'Gas / Water', recurrence: 'MONTHLY', label: 'Gas / Water · Monthly' },
+  { title: 'Credit Card Bill', billCategory: 'Credit Card', recurrence: 'MONTHLY', label: 'Credit Card · Monthly' },
+  { title: 'EMI / Loan', billCategory: 'EMI / Loan', recurrence: 'MONTHLY', label: 'EMI · Monthly' },
+  { title: 'House Rent', billCategory: 'House Rent', recurrence: 'MONTHLY', label: 'Rent · Monthly' }
+];
+
+const RECURRENCE_SELECT_OPTIONS: Array<{ value: ReminderRecurrence; label: string }> = [
+  { value: 'MONTHLY', label: 'Monthly (Every Month)' },
+  { value: 'BI_MONTHLY', label: 'Bi-Monthly (Every 2 Months)' },
+  { value: 'QUARTERLY', label: 'Quarterly (Every 3 Months)' },
+  { value: 'HALF_YEARLY', label: 'Half-Yearly (Every 6 Months)' },
+  { value: 'YEARLY', label: 'Yearly (Every Year)' },
+  { value: 'WEEKLY', label: 'Weekly' },
+  { value: 'DAILY', label: 'Daily' },
+  { value: 'NONE', label: 'One-time' }
+];
 
 export const RemindersView: React.FC<RemindersViewProps> = ({
   reminders,
@@ -106,6 +129,9 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
   const [formPersonName, setFormPersonName] = useState('');
   const [formTitle, setFormTitle] = useState('');
   const [formRelation, setFormRelation] = useState('');
+  const [formBillCategory, setFormBillCategory] = useState('');
+  const [formAmount, setFormAmount] = useState('');
+  const [formConsumerNumber, setFormConsumerNumber] = useState('');
   const [formDate, setFormDate] = useState(getLocalTodayDateStr());
   const [formEndDate, setFormEndDate] = useState('');
   const [formAllDay, setFormAllDay] = useState(true);
@@ -165,17 +191,21 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
 
   const openCreateModal = (presetType: ReminderType) => {
     const isCelebration = presetType === 'BIRTHDAY' || presetType === 'SPECIAL_DAY';
+    const isBill = presetType === 'BILL';
     setEditingReminder(null);
     setFormType(presetType);
     setFormPersonName('');
     setFormTitle('');
     setFormRelation('');
+    setFormBillCategory(isBill ? 'Phone Bill' : '');
+    setFormAmount('');
+    setFormConsumerNumber('');
     setFormDate(getLocalTodayDateStr());
     setFormEndDate('');
-    setFormAllDay(isCelebration);
+    setFormAllDay(isCelebration || isBill);
     setFormTime('09:00');
-    setFormRecurrence(isCelebration ? 'YEARLY' : 'NONE');
-    setFormPopupMinutes(isCelebration ? 1440 : 30);
+    setFormRecurrence(isCelebration ? 'YEARLY' : isBill ? 'MONTHLY' : 'NONE');
+    setFormPopupMinutes(isCelebration || isBill ? 1440 : 30);
     setFormEmailReminder(false);
     setFormPhone('');
     setFormEmail('');
@@ -187,20 +217,24 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
 
   const openEditModal = (item: ReminderItem) => {
     const isCelebration = item.type === 'BIRTHDAY' || item.type === 'SPECIAL_DAY';
+    const isBill = item.type === 'BILL';
     setEditingReminder(item);
     setFormType(item.type);
     setFormPersonName(item.personName || '');
     setFormTitle(item.title || '');
     setFormRelation(item.relation || '');
+    setFormBillCategory(item.billCategory || '');
+    setFormAmount(item.amount || '');
+    setFormConsumerNumber(item.consumerNumber || '');
     setFormDate(item.date || getLocalTodayDateStr());
     setFormEndDate(item.endDate || '');
-    setFormAllDay(item.allDay !== undefined ? item.allDay : isCelebration);
+    setFormAllDay(item.allDay !== undefined ? item.allDay : isCelebration || isBill);
     setFormTime(item.time || '09:00');
-    setFormRecurrence(item.recurrence || (isCelebration ? 'YEARLY' : 'NONE'));
+    setFormRecurrence(item.recurrence || (isCelebration ? 'YEARLY' : isBill ? 'MONTHLY' : 'NONE'));
     setFormPopupMinutes(
       typeof item.popupMinutesBefore === 'number'
         ? item.popupMinutesBefore
-        : isCelebration
+        : isCelebration || isBill
         ? 1440
         : 30
     );
@@ -223,6 +257,13 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
     } else if (nextType === 'SPECIAL_DAY') {
       setFormRecurrence('YEARLY');
       setFormAllDay(true);
+      if (formPopupMinutes < 60) setFormPopupMinutes(1440);
+    } else if (nextType === 'BILL') {
+      if (formRecurrence === 'NONE' || formRecurrence === 'DAILY') {
+        setFormRecurrence('MONTHLY');
+      }
+      setFormAllDay(true);
+      setFormEndDate('');
       if (formPopupMinutes < 60) setFormPopupMinutes(1440);
     } else {
       setFormRecurrence('NONE');
@@ -248,7 +289,9 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
     }
     if (!cleanTitle) {
       onShowToast(
-        formType === 'SPECIAL_DAY'
+        formType === 'BILL'
+          ? 'Please enter a bill name (e.g., Phone Bill, EB Bill, LIC).'
+          : formType === 'SPECIAL_DAY'
           ? 'Please enter a title for this special day.'
           : 'Please enter a reminder title.',
         'error'
@@ -272,7 +315,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
 
       const nowIso = new Date().toISOString();
       const hasMultiDayEnd =
-        formType !== 'BIRTHDAY' && Boolean(formEndDate && formEndDate > formDate);
+        formType !== 'BIRTHDAY' && formType !== 'BILL' && Boolean(formEndDate && formEndDate > formDate);
       const reminderPayload: ReminderItem = {
         id: editingReminder?.id || `REM_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         type: formType,
@@ -282,6 +325,9 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
           formType === 'BIRTHDAY' || formType === 'SPECIAL_DAY'
             ? formRelation.trim() || undefined
             : undefined,
+        billCategory: formType === 'BILL' ? formBillCategory.trim() || undefined : undefined,
+        amount: formType === 'BILL' ? formAmount.trim() || undefined : undefined,
+        consumerNumber: formType === 'BILL' ? formConsumerNumber.trim() || undefined : undefined,
         date: formDate,
         endDate: hasMultiDayEnd ? formEndDate : undefined,
         time: formAllDay ? undefined : formTime || '09:00',
@@ -338,6 +384,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
   }, [reminders]);
 
   const stats = useMemo(() => {
+    const totalBills = enrichedReminders.filter((r) => r.item.type === 'BILL').length;
     const totalBirthdays = enrichedReminders.filter((r) => r.item.type === 'BIRTHDAY').length;
     const totalSpecialDays = enrichedReminders.filter((r) => r.item.type === 'SPECIAL_DAY').length;
     const totalGeneral = enrichedReminders.filter(
@@ -353,11 +400,12 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
     const todayCelebrations = enrichedReminders.filter(
       (r) =>
         !r.item.isCompleted &&
-        (r.item.type === 'BIRTHDAY' || r.item.type === 'SPECIAL_DAY') &&
+        (r.item.type === 'BIRTHDAY' || r.item.type === 'SPECIAL_DAY' || r.item.type === 'BILL') &&
         r.info.isToday
     );
 
     return {
+      totalBills,
       totalBirthdays,
       totalSpecialDays,
       totalGeneral,
@@ -394,6 +442,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
     const q = searchQuery.trim().toLowerCase();
     return enrichedReminders
       .filter(({ item }) => {
+        if (activeTab === 'BILL' && item.type !== 'BILL') return false;
         if (activeTab === 'BIRTHDAY' && item.type !== 'BIRTHDAY') return false;
         if (activeTab === 'SPECIAL_DAY' && item.type !== 'SPECIAL_DAY') return false;
         if (activeTab === 'GENERAL' && item.type !== 'GENERAL') return false;
@@ -403,10 +452,14 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
           item.title,
           item.personName,
           item.relation,
+          item.billCategory,
+          item.amount,
+          item.consumerNumber,
           item.notes,
           item.email,
           item.phone,
-          item.date
+          item.date,
+          REMINDER_RECURRENCE_LABELS[item.recurrence]
         ]
           .filter(Boolean)
           .join(' ')
@@ -439,8 +492,19 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
     return getNextBirthdayDate(formDate);
   }, [formType, formDate, formRecurrence]);
 
+  const billSchedulePreview = useMemo(() => {
+    if (formType !== 'BILL' || !formDate) return null;
+    return getReminderOccurrenceInfo({
+      id: 'preview',
+      type: 'BILL',
+      title: formTitle || 'Bill',
+      date: formDate,
+      recurrence: formRecurrence
+    });
+  }, [formType, formDate, formRecurrence, formTitle]);
+
   const multiDaySpanCount = useMemo(() => {
-    if (formType === 'BIRTHDAY' || !formDate || !formEndDate || formEndDate <= formDate) return 1;
+    if (formType === 'BIRTHDAY' || formType === 'BILL' || !formDate || !formEndDate || formEndDate <= formDate) return 1;
     return getInclusiveDaysCount(formDate, formEndDate);
   }, [formType, formDate, formEndDate]);
 
@@ -450,20 +514,28 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#1A1D2B] dark:text-white">
-            Reminders, Birthdays &amp; Special Days
+            Reminders, Bills &amp; Special Days
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Track birthdays, anniversaries, festivals, and special dates individually or via bulk upload to Google Calendar.
+            Track monthly, bi-monthly, quarterly, and yearly bills (Phone, EB, LIC), birthdays, and special days — synced with Calendar &amp; Google Calendar.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
+            onClick={() => openCreateModal('BILL')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Receipt className="w-3.5 h-3.5" />
+            Add Bill Reminder
+          </button>
+
+          <button
             onClick={() => setIsBulkModalOpen(true)}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#6C47FF] hover:bg-[#5B38EE] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <Upload className="w-3.5 h-3.5" />
-            Bulk Upload Dates
+            Bulk Upload
           </button>
 
           <button
@@ -471,7 +543,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 hover:bg-amber-100/80 dark:hover:bg-amber-900/40 text-amber-800 dark:text-amber-300 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <Star className="w-3.5 h-3.5" />
-            Add Special Day
+            Special Day
           </button>
 
           <button
@@ -479,7 +551,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <Cake className="w-3.5 h-3.5 text-rose-500" />
-            Add Birthday
+            Birthday
           </button>
 
           <button
@@ -487,7 +559,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
-            Add Reminder
+            Reminder
           </button>
         </div>
       </div>
@@ -548,25 +620,28 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
         </div>
       </div>
 
-      {/* Today's Celebrations & Special Days Spotlight */}
+      {/* Today's Due Bills, Celebrations & Special Days Spotlight */}
       {stats.todayCelebrations.length > 0 && (
         <div className="rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/25 px-4 py-3.5">
           <div className="flex items-center gap-2 text-xs font-semibold text-amber-800 dark:text-amber-300 mb-2">
             <Star className="w-4 h-4 shrink-0" />
             <span>
-              Today&apos;s Celebrations &amp; Special Days ({stats.todayCelebrations.length})
+              Due Today — Bills &amp; Celebrations ({stats.todayCelebrations.length})
             </span>
           </div>
           <div className="divide-y divide-amber-200/70 dark:divide-amber-800/40">
             {stats.todayCelebrations.map(({ item, info }) => {
               const isBday = item.type === 'BIRTHDAY';
+              const isBill = item.type === 'BILL';
               return (
                 <div
                   key={item.id}
                   className="py-2 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-2"
                 >
                   <div className="min-w-0 flex items-center gap-2.5">
-                    {isBday ? (
+                    {isBill ? (
+                      <Receipt className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                    ) : isBday ? (
                       <Cake className="w-4 h-4 text-rose-500 shrink-0" />
                     ) : (
                       <Star className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
@@ -574,6 +649,11 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-slate-900 dark:text-white">
                         {isBday ? item.personName || item.title : item.title}
+                        {isBill && item.amount ? (
+                          <span className="ml-2 text-xs font-semibold text-teal-700 dark:text-teal-300 tabular-nums">
+                            {item.amount}
+                          </span>
+                        ) : null}
                         {isBday && info.turningAge ? (
                           <span className="ml-2 text-xs font-medium text-amber-700 dark:text-amber-300 tabular-nums">
                             Turning {info.turningAge}
@@ -581,8 +661,17 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                         ) : null}
                       </p>
                       <p className="text-xs text-slate-600 dark:text-slate-400">
-                        {[item.relation, item.notes].filter(Boolean).join(' · ') ||
-                          (isBday ? 'Send birthday wishes today' : 'Marked as a Special Day today')}
+                        {isBill
+                          ? [
+                              item.billCategory,
+                              REMINDER_RECURRENCE_SHORT_LABELS[item.recurrence],
+                              item.consumerNumber ? `A/C: ${item.consumerNumber}` : undefined,
+                              item.notes
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')
+                          : [item.relation, item.notes].filter(Boolean).join(' · ') ||
+                            (isBday ? 'Send birthday wishes today' : 'Marked as a Special Day today')}
                       </p>
                     </div>
                   </div>
@@ -614,7 +703,15 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
       )}
 
       {/* Single-Elevation Hairline Metric Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 border border-slate-200 dark:border-slate-800 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800 bg-white dark:bg-slate-900/40">
+      <div className="grid grid-cols-2 sm:grid-cols-5 border border-slate-200 dark:border-slate-800 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800 bg-white dark:bg-slate-900/40">
+        <div className="px-4 py-3.5">
+          <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Recurring Bills
+          </div>
+          <div className="text-xl font-bold text-teal-600 dark:text-teal-400 tabular-nums mt-0.5">
+            {stats.totalBills}
+          </div>
+        </div>
         <div className="px-4 py-3.5">
           <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Special Days
@@ -639,7 +736,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
             {stats.upcoming7Days}
           </div>
         </div>
-        <div className="px-4 py-3.5">
+        <div className="px-4 py-3.5 col-span-2 sm:col-span-1">
           <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
             In Google Calendar
           </div>
@@ -656,6 +753,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
           {(
             [
               { id: 'ALL', label: 'All', count: reminders.length },
+              { id: 'BILL', label: 'Bills (Phone, EB, LIC)', count: stats.totalBills },
               { id: 'SPECIAL_DAY', label: 'Special Days', count: stats.totalSpecialDays },
               { id: 'BIRTHDAY', label: 'Birthdays', count: stats.totalBirthdays },
               {
@@ -702,17 +800,23 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
       {filteredReminders.length > 0 ? (
         <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-white dark:bg-slate-900/40 divide-y divide-slate-200/80 dark:divide-slate-800">
           {filteredReminders.map(({ item, info }) => {
+            const isBill = item.type === 'BILL';
             const isBirthday = item.type === 'BIRTHDAY';
             const isSpecialDay = item.type === 'SPECIAL_DAY';
             const isSyncingRow = Boolean(syncingIds[item.id]);
             const isConfirmingDelete = confirmDeleteId === item.id;
             const daysSpan =
-              !isBirthday && item.endDate && item.endDate > item.date
+              !isBirthday && !isBill && item.endDate && item.endDate > item.date
                 ? getInclusiveDaysCount(item.date, item.endDate)
                 : 1;
 
             const metaParts: string[] = [];
-            if (isBirthday) {
+            if (isBill) {
+              if (item.billCategory) metaParts.push(item.billCategory);
+              if (item.amount) metaParts.push(item.amount);
+              metaParts.push(REMINDER_RECURRENCE_SHORT_LABELS[item.recurrence] || item.recurrence);
+              if (item.consumerNumber) metaParts.push(`A/C: ${item.consumerNumber}`);
+            } else if (isBirthday) {
               metaParts.push(formatReminderMonthDay(item.date));
               if (info.turningAge) metaParts.push(`Turning ${info.turningAge}`);
               if (item.relation) metaParts.push(item.relation);
@@ -729,7 +833,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
               }
               if (item.relation) metaParts.push(item.relation);
               if (item.recurrence !== 'NONE') {
-                metaParts.push(RECURRENCE_LABELS[item.recurrence]);
+                metaParts.push(REMINDER_RECURRENCE_SHORT_LABELS[item.recurrence] || item.recurrence);
               } else if (!item.allDay && item.time) {
                 metaParts.push(item.time);
               }
@@ -743,7 +847,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
               }
               metaParts.push(item.allDay ? 'All day' : item.time || '09:00');
               if (item.recurrence !== 'NONE') {
-                metaParts.push(RECURRENCE_LABELS[item.recurrence]);
+                metaParts.push(REMINDER_RECURRENCE_SHORT_LABELS[item.recurrence] || item.recurrence);
               }
             }
             const linkedSubTab = item.personalSubTabId
@@ -762,7 +866,17 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
               >
                 {/* Left: Icon / Toggle + Title & Quiet Metadata */}
                 <div className="flex items-start gap-3 min-w-0 flex-1">
-                  {isBirthday ? (
+                  {isBill ? (
+                    <div
+                      className={`mt-0.5 w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                        info.isToday
+                          ? 'bg-rose-100 dark:bg-rose-900/40 text-rose-600 dark:text-rose-400'
+                          : 'bg-teal-50 dark:bg-teal-950/40 text-teal-600 dark:text-teal-400'
+                      }`}
+                    >
+                      <Receipt className="w-4 h-4" />
+                    </div>
+                  ) : isBirthday ? (
                     <div
                       className={`mt-0.5 w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
                         info.isToday
@@ -805,8 +919,14 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                       >
                         {isBirthday ? item.personName || item.title : item.title}
                       </span>
-                      <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
-                        {isBirthday ? 'Birthday' : isSpecialDay ? 'Special Day' : 'Reminder'}
+                      <span className={`text-[11px] font-medium ${isBill ? 'text-teal-600 dark:text-teal-400' : 'text-slate-400 dark:text-slate-500'}`}>
+                        {isBill
+                          ? `Bill · ${REMINDER_RECURRENCE_SHORT_LABELS[item.recurrence] || item.recurrence}`
+                          : isBirthday
+                          ? 'Birthday'
+                          : isSpecialDay
+                          ? 'Special Day'
+                          : 'Reminder'}
                       </span>
                     </div>
 
@@ -960,7 +1080,9 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
       ) : (
         <div className="border border-dashed border-slate-300 dark:border-slate-700 rounded-xl py-12 px-6 text-center">
           <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 flex items-center justify-center mx-auto mb-3">
-            {activeTab === 'BIRTHDAY' ? (
+            {activeTab === 'BILL' ? (
+              <Receipt className="w-5 h-5 text-teal-600" />
+            ) : activeTab === 'BIRTHDAY' ? (
               <Cake className="w-5 h-5" />
             ) : activeTab === 'SPECIAL_DAY' ? (
               <Star className="w-5 h-5" />
@@ -971,19 +1093,28 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
             {searchQuery
               ? 'No matching dates found'
+              : activeTab === 'BILL'
+              ? 'No recurring bills added yet'
               : activeTab === 'SPECIAL_DAY'
               ? 'No special days added yet'
               : activeTab === 'BIRTHDAY'
               ? 'No birthday reminders added yet'
               : activeTab === 'SYNCED'
               ? 'No dates synced to Google Calendar yet'
-              : 'No reminders or special dates yet'}
+              : 'No reminders, bills, or special dates yet'}
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">
-            Add birthdays, anniversaries, festivals, or upload an entire list of special dates at once and save them directly to Google Calendar.
+            Add monthly Phone Bills, bi-monthly EB Bills, yearly LIC premiums, birthdays, or upload a list of dates directly to your Calendar &amp; Google Calendar.
           </p>
           {!searchQuery && (
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              <button
+                onClick={() => openCreateModal('BILL')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <Receipt className="w-3.5 h-3.5" />
+                Add Bill Reminder
+              </button>
               <button
                 onClick={() => setIsBulkModalOpen(true)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#6C47FF] hover:bg-[#5B38EE] text-white text-xs font-semibold transition-colors cursor-pointer"
@@ -1022,7 +1153,9 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
             {/* Modal Header */}
             <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                {formType === 'BIRTHDAY' ? (
+                {formType === 'BILL' ? (
+                  <Receipt className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                ) : formType === 'BIRTHDAY' ? (
                   <Cake className="w-4 h-4 text-[#6C47FF]" />
                 ) : formType === 'SPECIAL_DAY' ? (
                   <Star className="w-4 h-4 text-amber-500" />
@@ -1032,14 +1165,18 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white">
                   {editingReminder
                     ? `Edit ${
-                        formType === 'BIRTHDAY'
+                        formType === 'BILL'
+                          ? 'Bill Reminder'
+                          : formType === 'BIRTHDAY'
                           ? 'Birthday'
                           : formType === 'SPECIAL_DAY'
                           ? 'Special Day'
                           : 'Reminder'
                       }`
                     : `New ${
-                        formType === 'BIRTHDAY'
+                        formType === 'BILL'
+                          ? 'Bill Reminder'
+                          : formType === 'BIRTHDAY'
                           ? 'Birthday Reminder'
                           : formType === 'SPECIAL_DAY'
                           ? 'Special Day'
@@ -1056,24 +1193,36 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
             </div>
 
             <form onSubmit={handleSubmitForm} className="overflow-y-auto p-5 space-y-4 custom-scrollbar">
-              {/* 3-Way Type Switcher */}
-              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80">
+              {/* 4-Way Type Switcher */}
+              <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80">
+                <button
+                  type="button"
+                  onClick={() => handleSwitchFormType('BILL')}
+                  className={`flex items-center justify-center gap-1 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    formType === 'BILL'
+                      ? 'bg-white dark:bg-slate-900 text-teal-600 dark:text-teal-400 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <Receipt className="w-3.5 h-3.5" />
+                  Bill
+                </button>
                 <button
                   type="button"
                   onClick={() => handleSwitchFormType('SPECIAL_DAY')}
-                  className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`flex items-center justify-center gap-1 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                     formType === 'SPECIAL_DAY'
                       ? 'bg-white dark:bg-slate-900 text-amber-600 dark:text-amber-400 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   <Star className="w-3.5 h-3.5" />
-                  Special Day
+                  Special
                 </button>
                 <button
                   type="button"
                   onClick={() => handleSwitchFormType('BIRTHDAY')}
-                  className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`flex items-center justify-center gap-1 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                     formType === 'BIRTHDAY'
                       ? 'bg-white dark:bg-slate-900 text-[#6C47FF] dark:text-indigo-400 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -1085,7 +1234,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                 <button
                   type="button"
                   onClick={() => handleSwitchFormType('GENERAL')}
-                  className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`flex items-center justify-center gap-1 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                     formType === 'GENERAL'
                       ? 'bg-white dark:bg-slate-900 text-[#6C47FF] dark:text-indigo-400 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -1117,7 +1266,120 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                 </div>
               )}
 
-              {formType === 'BIRTHDAY' ? (
+              {formType === 'BILL' ? (
+                <>
+                  {/* Quick Bill Templates */}
+                  {!editingReminder && (
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1.5">
+                        Quick Bill Presets
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {QUICK_BILL_PRESETS.map((preset) => (
+                          <button
+                            key={preset.title}
+                            type="button"
+                            onClick={() => {
+                              setFormTitle(preset.title);
+                              setFormBillCategory(preset.billCategory);
+                              setFormRecurrence(preset.recurrence);
+                            }}
+                            className="px-2.5 py-1 rounded-md border border-teal-200 dark:border-teal-800/70 bg-teal-50/70 dark:bg-teal-950/30 hover:bg-teal-100 dark:hover:bg-teal-900/50 text-[11px] font-semibold text-teal-800 dark:text-teal-300 transition-colors cursor-pointer"
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Bill Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={formTitle}
+                        onChange={(e) => setFormTitle(e.target.value)}
+                        placeholder="e.g., Phone Bill, EB Bill, LIC Policy"
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Bill Category
+                      </label>
+                      <input
+                        type="text"
+                        list="bill-category-suggestions"
+                        value={formBillCategory}
+                        onChange={(e) => setFormBillCategory(e.target.value)}
+                        placeholder="e.g., Phone Bill, EB Bill, LIC"
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-600"
+                      />
+                      <datalist id="bill-category-suggestions">
+                        <option value="Phone Bill" />
+                        <option value="EB Bill" />
+                        <option value="LIC / Insurance" />
+                        <option value="Broadband / Wi-Fi" />
+                        <option value="Gas / Water" />
+                        <option value="Credit Card" />
+                        <option value="EMI / Loan" />
+                        <option value="House Rent" />
+                        <option value="DTH / OTT" />
+                        <option value="Property / Vehicle Tax" />
+                      </datalist>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        First / Next Due Date *
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={formDate}
+                        onChange={(e) => setFormDate(e.target.value)}
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-600 tabular-nums"
+                      />
+                      {billSchedulePreview && (
+                        <p className="text-[11px] text-teal-700 dark:text-teal-400 mt-1 tabular-nums">
+                          Next due: {formatReminderFullDate(billSchedulePreview.nextDate)} · {REMINDER_RECURRENCE_SHORT_LABELS[formRecurrence]}
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Amount (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={formAmount}
+                        onChange={(e) => setFormAmount(e.target.value)}
+                        placeholder="e.g., ₹1,200"
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-600 tabular-nums"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Consumer / Policy / Account No. (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={formConsumerNumber}
+                      onChange={(e) => setFormConsumerNumber(e.target.value)}
+                      placeholder="e.g., EB Service No., LIC Policy No., Mobile No."
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-600"
+                    />
+                  </div>
+                </>
+              ) : formType === 'BIRTHDAY' ? (
                 <>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
@@ -1375,11 +1637,11 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                       onChange={(e) => setFormRecurrence(e.target.value as ReminderRecurrence)}
                       className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60 focus:outline-none focus:border-[#6C47FF]"
                     >
-                      <option value="NONE">One-time</option>
-                      <option value="DAILY">Daily</option>
-                      <option value="WEEKLY">Weekly</option>
-                      <option value="MONTHLY">Monthly</option>
-                      <option value="YEARLY">Yearly</option>
+                      {RECURRENCE_SELECT_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 )}
@@ -1412,11 +1674,11 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                     onChange={(e) => setFormRecurrence(e.target.value as ReminderRecurrence)}
                     className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#6C47FF]"
                   >
-                    <option value="NONE">One-time</option>
-                    <option value="DAILY">Daily</option>
-                    <option value="WEEKLY">Weekly</option>
-                    <option value="MONTHLY">Monthly</option>
-                    <option value="YEARLY">Yearly</option>
+                    {RECURRENCE_SELECT_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
               )}
@@ -1424,7 +1686,9 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
               {/* Notes */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  {formType === 'BIRTHDAY'
+                  {formType === 'BILL'
+                    ? 'Payment Portal / Notes (Optional)'
+                    : formType === 'BIRTHDAY'
                     ? 'Notes / Wish Idea (Optional)'
                     : formType === 'SPECIAL_DAY'
                     ? 'Celebration Notes / Plans (Optional)'
@@ -1435,7 +1699,9 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                   value={formNotes}
                   onChange={(e) => setFormNotes(e.target.value)}
                   placeholder={
-                    formType === 'BIRTHDAY'
+                    formType === 'BILL'
+                      ? 'e.g., Pay via GPay / TANGEDCO portal / LIC auto-debit'
+                      : formType === 'BIRTHDAY'
                       ? 'e.g., Send department card or call in the morning'
                       : formType === 'SPECIAL_DAY'
                       ? 'e.g., Book dinner table, send greetings, or coordinate event'
@@ -1461,15 +1727,17 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                         : 'Also add to Google Calendar'}
                     </span>
                     <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-                      {formType === 'BIRTHDAY'
+                      {formType === 'BILL'
+                        ? `Creates a ${REMINDER_RECURRENCE_LABELS[formRecurrence].toLowerCase()} recurring bill reminder on your primary Google Calendar.`
+                        : formType === 'BIRTHDAY'
                         ? 'Creates a yearly recurring birthday event on your primary Google Calendar.'
                         : formType === 'SPECIAL_DAY'
                         ? multiDaySpanCount > 1
                           ? `Creates a continuous ${multiDaySpanCount}-day special event on your primary Google Calendar.`
-                          : 'Creates a special day event (with yearly recurrence if selected) on your primary Google Calendar.'
+                          : `Creates a special day event (${REMINDER_RECURRENCE_LABELS[formRecurrence].toLowerCase()}) on your primary Google Calendar.`
                         : multiDaySpanCount > 1
                         ? `Creates a continuous ${multiDaySpanCount}-day event on your primary Google Calendar.`
-                        : 'Creates this reminder event with popup alerts on your primary Google Calendar.'}
+                        : `Creates this reminder event (${REMINDER_RECURRENCE_LABELS[formRecurrence].toLowerCase()}) with popup alerts on your primary Google Calendar.`}
                     </span>
                   </span>
                 </label>
@@ -1509,6 +1777,8 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                       : 'Save & Add to Google Calendar'
                     : editingReminder
                     ? 'Save Changes'
+                    : formType === 'BILL'
+                    ? 'Save Bill Reminder'
                     : formType === 'SPECIAL_DAY'
                     ? 'Save Special Day'
                     : 'Save Reminder'}

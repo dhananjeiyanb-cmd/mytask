@@ -8,7 +8,12 @@ import {
   WORKSPACE_SCOPES 
 } from './googleAuthHelper';
 import { ReminderItem } from '../types';
-import { getNextBirthdayDate } from '../utils/reminderUtils';
+import {
+  getNextBirthdayDate,
+  getReminderGoogleCalendarRRule,
+  getReminderOccurrenceInfo,
+  REMINDER_RECURRENCE_LABELS
+} from '../utils/reminderUtils';
 
 export const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 
@@ -455,7 +460,7 @@ export const assignTaskToPersonGoogleCalendar = async (
   return await response.json();
 };
 
-// Sync a Birthday Reminder (yearly recurring), Special Day (yearly/one-time/multi-day), or General Reminder to Google Calendar
+// Sync a Bill Reminder (Monthly / Bi-Monthly / Quarterly / Half-Yearly / Yearly), Birthday, Special Day, or General Reminder to Google Calendar
 export const syncReminderToGoogleCalendar = async (
   token: string,
   reminder: ReminderItem
@@ -463,18 +468,19 @@ export const syncReminderToGoogleCalendar = async (
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const isBirthday = reminder.type === 'BIRTHDAY';
   const isSpecialDay = reminder.type === 'SPECIAL_DAY';
+  const isBill = reminder.type === 'BILL';
 
   const popupMinutes =
     typeof reminder.popupMinutesBefore === 'number' && Number.isFinite(reminder.popupMinutesBefore)
       ? Math.max(0, reminder.popupMinutesBefore)
-      : isBirthday || isSpecialDay
+      : isBirthday || isSpecialDay || isBill
       ? 1440
       : 30;
 
   const overrides: Array<{ method: 'popup' | 'email'; minutes: number }> = [
     { method: 'popup', minutes: popupMinutes }
   ];
-  if ((isBirthday || isSpecialDay) && popupMinutes >= 1440) {
+  if ((isBirthday || isSpecialDay || isBill) && popupMinutes >= 1440) {
     overrides.push({ method: 'popup', minutes: 60 });
   }
   if (reminder.sendEmailReminder) {
@@ -527,36 +533,50 @@ export const syncReminderToGoogleCalendar = async (
     const rawEnd = (reminder.endDate || rawStartStr).trim();
     const effectiveEnd = rawEnd >= rawStartStr ? rawEnd : rawStartStr;
     const daysCount = getInclusiveDaysCount(rawStartStr, effectiveEnd);
-    const isMultiDay = daysCount > 1;
-    const isYearlySingleDay = !isMultiDay && reminder.recurrence === 'YEARLY';
+    const isMultiDay = !isBill && daysCount > 1;
+    const isRecurringSingleDay = !isMultiDay && reminder.recurrence && reminder.recurrence !== 'NONE';
 
-    // For yearly recurring Special Days (e.g. Wedding Anniversary 2018-06-14), start the yearly series on the upcoming occurrence
-    const startStr = isYearlySingleDay ? getNextBirthdayDate(rawStartStr).nextDate : rawStartStr;
+    // For recurring single-day bills/special days/reminders, start the Google Calendar series on the upcoming occurrence
+    const startStr = isRecurringSingleDay
+      ? getReminderOccurrenceInfo(reminder).nextDate
+      : rawStartStr;
     const endDateForPayload = isMultiDay ? effectiveEnd : startStr;
-    const useAllDay = isSpecialDay ? reminder.allDay !== false || isMultiDay : Boolean(reminder.allDay) || isMultiDay;
+    const useAllDay =
+      isSpecialDay || isBill
+        ? reminder.allDay !== false || isMultiDay
+        : Boolean(reminder.allDay) || isMultiDay;
 
-    const recurrenceRule =
-      !isMultiDay && reminder.recurrence && reminder.recurrence !== 'NONE'
-        ? [`RRULE:FREQ=${reminder.recurrence}`]
-        : undefined;
+    const rrule = !isMultiDay ? getReminderGoogleCalendarRRule(reminder.recurrence) : null;
+    const recurrenceRule = rrule ? [rrule] : undefined;
 
     const descLines: string[] = [];
-    if (isSpecialDay && reminder.relation?.trim()) {
+    if (isBill) {
+      if (reminder.billCategory?.trim()) descLines.push(`Bill Type: ${reminder.billCategory.trim()}`);
+      if (reminder.amount?.trim()) descLines.push(`Amount: ${reminder.amount.trim()}`);
+      if (reminder.consumerNumber?.trim()) descLines.push(`Consumer / Policy / A/C No.: ${reminder.consumerNumber.trim()}`);
+      descLines.push(`Schedule: ${REMINDER_RECURRENCE_LABELS[reminder.recurrence] || reminder.recurrence}`);
+    } else if (isSpecialDay && reminder.relation?.trim()) {
       descLines.push(`Occasion / Category: ${reminder.relation.trim()}`);
     }
-    if (isSpecialDay && isYearlySingleDay && rawStartStr !== startStr) {
+    if (isSpecialDay && isRecurringSingleDay && rawStartStr !== startStr) {
       descLines.push(`Original Date: ${rawStartStr}`);
     }
     if (reminder.notes?.trim()) descLines.push(reminder.notes.trim());
     descLines.push(
-      isSpecialDay ? 'Synced from WorkManager Special Days.' : 'Synced from WorkManager Reminders.'
+      isBill
+        ? 'Synced from WorkManager Bill Reminders.'
+        : isSpecialDay
+        ? 'Synced from WorkManager Special Days.'
+        : 'Synced from WorkManager Reminders.'
     );
 
-    const summaryPrefix = isSpecialDay ? '⭐ Special Day:' : '🔔 Reminder:';
+    const summaryPrefix = isBill ? '💳 Bill Due:' : isSpecialDay ? '⭐ Special Day:' : '🔔 Reminder:';
+    const amountSuffix = isBill && reminder.amount?.trim() ? ` (${reminder.amount.trim()})` : '';
+    const summaryText = `${summaryPrefix} ${reminder.title.trim()}${amountSuffix}`;
 
     if (useAllDay) {
       eventPayload = {
-        summary: `${summaryPrefix} ${reminder.title.trim()}`,
+        summary: summaryText,
         description: descLines.join('\n'),
         start: { date: startStr },
         end: { date: addDaysToDateStr(endDateForPayload, 1) },
@@ -570,7 +590,7 @@ export const syncReminderToGoogleCalendar = async (
       const startDt = buildLocalDateTime(startStr, reminder.time || '09:00');
       const endDt = new Date(startDt.getTime() + 30 * 60 * 1000);
       eventPayload = {
-        summary: `${summaryPrefix} ${reminder.title.trim()}`,
+        summary: summaryText,
         description: descLines.join('\n'),
         start: { dateTime: startDt.toISOString(), timeZone },
         end: { dateTime: endDt.toISOString(), timeZone },

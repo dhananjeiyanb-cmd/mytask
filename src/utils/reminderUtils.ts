@@ -1,4 +1,48 @@
-import { NotificationItem, ReminderItem } from '../types';
+import { NotificationItem, ReminderItem, ReminderRecurrence, ReminderType } from '../types';
+
+export const REMINDER_RECURRENCE_LABELS: Record<ReminderRecurrence, string> = {
+  NONE: 'One-time',
+  DAILY: 'Daily',
+  WEEKLY: 'Weekly',
+  MONTHLY: 'Monthly',
+  BI_MONTHLY: 'Bi-Monthly (Every 2 Months)',
+  QUARTERLY: 'Quarterly (Every 3 Months)',
+  HALF_YEARLY: 'Half-Yearly (Every 6 Months)',
+  YEARLY: 'Yearly'
+};
+
+export const REMINDER_RECURRENCE_SHORT_LABELS: Record<ReminderRecurrence, string> = {
+  NONE: 'One-time',
+  DAILY: 'Daily',
+  WEEKLY: 'Weekly',
+  MONTHLY: 'Monthly',
+  BI_MONTHLY: 'Bi-Monthly',
+  QUARTERLY: 'Quarterly',
+  HALF_YEARLY: 'Half-Yearly',
+  YEARLY: 'Yearly'
+};
+
+export const getReminderGoogleCalendarRRule = (recurrence: ReminderRecurrence): string | null => {
+  switch (recurrence) {
+    case 'DAILY':
+      return 'RRULE:FREQ=DAILY';
+    case 'WEEKLY':
+      return 'RRULE:FREQ=WEEKLY';
+    case 'MONTHLY':
+      return 'RRULE:FREQ=MONTHLY';
+    case 'BI_MONTHLY':
+      return 'RRULE:FREQ=MONTHLY;INTERVAL=2';
+    case 'QUARTERLY':
+      return 'RRULE:FREQ=MONTHLY;INTERVAL=3';
+    case 'HALF_YEARLY':
+      return 'RRULE:FREQ=MONTHLY;INTERVAL=6';
+    case 'YEARLY':
+      return 'RRULE:FREQ=YEARLY';
+    case 'NONE':
+    default:
+      return null;
+  }
+};
 
 export const getLocalTodayDateStr = (): string => {
   const now = new Date();
@@ -21,8 +65,29 @@ const parseYMD = (dateStr: string): { year: number; month: number; day: number }
 const isLeapYear = (year: number): boolean =>
   (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
 
+const getDaysInMonth = (year: number, month: number): number =>
+  new Date(Date.UTC(year, month, 0)).getUTCDate();
+
 const formatYMD = (year: number, month: number, day: number): string =>
   `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+
+const addMonthsClamped = (
+  anchor: { year: number; month: number; day: number },
+  monthsToAdd: number
+): string => {
+  const zeroBasedMonth = anchor.month - 1 + monthsToAdd;
+  const targetYear = anchor.year + Math.floor(zeroBasedMonth / 12);
+  const targetMonth = ((zeroBasedMonth % 12) + 12) % 12 + 1;
+  const clampedDay = Math.min(anchor.day, getDaysInMonth(targetYear, targetMonth));
+  return formatYMD(targetYear, targetMonth, clampedDay);
+};
+
+const addDaysYMD = (dateStr: string, days: number): string => {
+  const p = parseYMD(dateStr);
+  if (!p) return dateStr;
+  const dt = new Date(Date.UTC(p.year, p.month - 1, p.day + days));
+  return formatYMD(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+};
 
 const diffDaysUTC = (fromYMD: string, toYMD: string): number => {
   const a = parseYMD(fromYMD);
@@ -31,6 +96,23 @@ const diffDaysUTC = (fromYMD: string, toYMD: string): number => {
   const msA = Date.UTC(a.year, a.month - 1, a.day);
   const msB = Date.UTC(b.year, b.month - 1, b.day);
   return Math.round((msB - msA) / 86400000);
+};
+
+const getRecurrenceMonthStep = (recurrence: ReminderRecurrence): number | null => {
+  switch (recurrence) {
+    case 'MONTHLY':
+      return 1;
+    case 'BI_MONTHLY':
+      return 2;
+    case 'QUARTERLY':
+      return 3;
+    case 'HALF_YEARLY':
+      return 6;
+    case 'YEARLY':
+      return 12;
+    default:
+      return null;
+  }
 };
 
 export interface BirthdayScheduleInfo {
@@ -90,6 +172,96 @@ export const getNextBirthdayDate = (
   };
 };
 
+export const getNextMonthlyIntervalDate = (
+  anchorDateStr: string,
+  monthStep: number,
+  referenceDateStr?: string
+): { nextDate: string; daysUntil: number } => {
+  const todayStr = referenceDateStr || getLocalTodayDateStr();
+  const anchor = parseYMD(anchorDateStr);
+  const today = parseYMD(todayStr);
+
+  if (!anchor || !today) {
+    return { nextDate: anchorDateStr || todayStr, daysUntil: 0 };
+  }
+
+  if (anchorDateStr >= todayStr) {
+    return { nextDate: anchorDateStr, daysUntil: diffDaysUTC(todayStr, anchorDateStr) };
+  }
+
+  const totalMonthsDiff = (today.year - anchor.year) * 12 + (today.month - anchor.month);
+  let steps = Math.max(0, Math.floor(totalMonthsDiff / monthStep));
+  let candidate = addMonthsClamped(anchor, steps * monthStep);
+
+  while (candidate < todayStr) {
+    steps += 1;
+    candidate = addMonthsClamped(anchor, steps * monthStep);
+  }
+
+  return {
+    nextDate: candidate,
+    daysUntil: diffDaysUTC(todayStr, candidate)
+  };
+};
+
+export const doesReminderOccurOnDate = (
+  reminder: ReminderItem,
+  targetDateStr: string
+): boolean => {
+  const anchor = parseYMD(reminder.date);
+  const target = parseYMD(targetDateStr);
+  if (!anchor || !target) return false;
+
+  // Multi-day non-recurring span check
+  const hasSpan = reminder.type !== 'BIRTHDAY' && Boolean(reminder.endDate && reminder.endDate > reminder.date);
+  if (hasSpan && reminder.endDate) {
+    return targetDateStr >= reminder.date && targetDateStr <= reminder.endDate;
+  }
+
+  const recurrence: ReminderRecurrence =
+    reminder.type === 'BIRTHDAY' ? 'YEARLY' : reminder.recurrence || 'NONE';
+
+  if (recurrence === 'NONE') {
+    return reminder.date === targetDateStr;
+  }
+
+  // Birthdays occur every year on the same month/day (even if viewing a year after DOB)
+  if (reminder.type === 'BIRTHDAY') {
+    const expectedDay =
+      anchor.month === 2 && anchor.day === 29 && !isLeapYear(target.year) ? 28 : anchor.day;
+    return target.month === anchor.month && target.day === expectedDay;
+  }
+
+  if (recurrence === 'YEARLY') {
+    const expectedDay =
+      anchor.month === 2 && anchor.day === 29 && !isLeapYear(target.year) ? 28 : anchor.day;
+    return target.month === anchor.month && target.day === expectedDay;
+  }
+
+  // For other recurrences, only match dates on or after the anchor start date (or aligned cycles)
+  const monthStep = getRecurrenceMonthStep(recurrence);
+  if (monthStep !== null) {
+    const monthDiff = (target.year - anchor.year) * 12 + (target.month - anchor.month);
+    // Allow viewing both future and past cycles for bills, or strictly >= 0 for anchor-started schedules
+    if (monthDiff < 0) return false;
+    if (monthDiff % monthStep !== 0) return false;
+    const expectedDay = Math.min(anchor.day, getDaysInMonth(target.year, target.month));
+    return target.day === expectedDay;
+  }
+
+  const dayDiff = diffDaysUTC(reminder.date, targetDateStr);
+  if (dayDiff < 0) return false;
+
+  if (recurrence === 'DAILY') {
+    return true;
+  }
+  if (recurrence === 'WEEKLY') {
+    return dayDiff % 7 === 0;
+  }
+
+  return reminder.date === targetDateStr;
+};
+
 export interface ReminderOccurrenceInfo {
   nextDate: string;
   daysUntil: number;
@@ -129,6 +301,65 @@ export const getReminderOccurrenceInfo = (
 
   const startDate = reminder.date || todayStr;
   const endDate = reminder.endDate && reminder.endDate >= startDate ? reminder.endDate : startDate;
+  const isMultiDay = endDate > startDate;
+
+  if (!isMultiDay && reminder.recurrence && reminder.recurrence !== 'NONE') {
+    const monthStep = getRecurrenceMonthStep(reminder.recurrence);
+    if (monthStep !== null) {
+      const next = getNextMonthlyIntervalDate(startDate, monthStep, todayStr);
+      const countdownLabel =
+        next.daysUntil === 0
+          ? 'Due today'
+          : next.daysUntil === 1
+          ? 'Tomorrow'
+          : `In ${next.daysUntil} days`;
+      return {
+        nextDate: next.nextDate,
+        daysUntil: next.daysUntil,
+        turningAge: null,
+        isToday: next.daysUntil === 0,
+        isTomorrow: next.daysUntil === 1,
+        isPast: false,
+        isOngoing: next.daysUntil === 0,
+        countdownLabel
+      };
+    }
+
+    if (reminder.recurrence === 'DAILY') {
+      const nextDate = startDate >= todayStr ? startDate : todayStr;
+      const daysUntil = diffDaysUTC(todayStr, nextDate);
+      return {
+        nextDate,
+        daysUntil,
+        turningAge: null,
+        isToday: daysUntil === 0,
+        isTomorrow: daysUntil === 1,
+        isPast: false,
+        isOngoing: daysUntil === 0,
+        countdownLabel: daysUntil === 0 ? 'Today' : daysUntil === 1 ? 'Tomorrow' : `In ${daysUntil} days`
+      };
+    }
+
+    if (reminder.recurrence === 'WEEKLY') {
+      let nextDate = startDate;
+      if (startDate < todayStr) {
+        const elapsed = diffDaysUTC(startDate, todayStr);
+        const rem = elapsed % 7;
+        nextDate = rem === 0 ? todayStr : addDaysYMD(todayStr, 7 - rem);
+      }
+      const daysUntil = diffDaysUTC(todayStr, nextDate);
+      return {
+        nextDate,
+        daysUntil,
+        turningAge: null,
+        isToday: daysUntil === 0,
+        isTomorrow: daysUntil === 1,
+        isPast: false,
+        isOngoing: daysUntil === 0,
+        countdownLabel: daysUntil === 0 ? 'Today' : daysUntil === 1 ? 'Tomorrow' : `In ${daysUntil} days`
+      };
+    }
+  }
 
   if (startDate <= todayStr && endDate >= todayStr) {
     return {
@@ -236,6 +467,30 @@ export const generateReminderNotifications = (reminders: ReminderItem[]): Notifi
           timestamp: info.countdownLabel,
           isRead: false,
           severity: 'info'
+        });
+      }
+    } else if (r.type === 'BILL') {
+      if (info.isToday) {
+        alerts.push({
+          id: `rem-bill-today-${r.id}`,
+          taskId: `REMINDER:${r.id}`,
+          title: `Bill Due Today: ${r.title}`,
+          type: 'REMINDER',
+          message: `${r.amount ? `${r.amount} · ` : ''}${REMINDER_RECURRENCE_SHORT_LABELS[r.recurrence] || 'Recurring'}${r.consumerNumber ? ` · A/C ${r.consumerNumber}` : ''}`,
+          timestamp: 'Due Today',
+          isRead: false,
+          severity: 'critical'
+        });
+      } else if (info.daysUntil > 0 && info.daysUntil <= 3) {
+        alerts.push({
+          id: `rem-bill-soon-${r.id}`,
+          taskId: `REMINDER:${r.id}`,
+          title: `Upcoming Bill: ${r.title}`,
+          type: 'REMINDER',
+          message: `Due ${info.countdownLabel} (${formatReminderMonthDay(info.nextDate)})${r.amount ? ` · ${r.amount}` : ''} · ${REMINDER_RECURRENCE_SHORT_LABELS[r.recurrence] || 'Bill'}`,
+          timestamp: info.countdownLabel,
+          isRead: false,
+          severity: 'warning'
         });
       }
     } else if (info.isToday || info.isTomorrow) {
@@ -410,8 +665,8 @@ export interface ParsedBulkReminderRow {
   title: string;
   date: string;
   endDate?: string;
-  type: 'BIRTHDAY' | 'SPECIAL_DAY' | 'GENERAL';
-  recurrence: 'YEARLY' | 'NONE' | 'DAILY' | 'WEEKLY' | 'MONTHLY';
+  type: ReminderType;
+  recurrence: ReminderRecurrence;
   relation?: string;
   notes?: string;
   rawLine: string;
@@ -420,10 +675,23 @@ export interface ParsedBulkReminderRow {
 
 const inferReminderType = (
   rawType: string | undefined,
-  fallback: 'BIRTHDAY' | 'SPECIAL_DAY' | 'GENERAL'
-): 'BIRTHDAY' | 'SPECIAL_DAY' | 'GENERAL' => {
+  fallback: ReminderType
+): ReminderType => {
   const v = (rawType || '').trim().toLowerCase();
   if (!v) return fallback;
+  if (
+    v.includes('bill') ||
+    v.includes('lic') ||
+    v.includes('eb') ||
+    v.includes('elec') ||
+    v.includes('phone') ||
+    v.includes('emi') ||
+    v.includes('rent') ||
+    v.includes('insur') ||
+    v.includes('payment')
+  ) {
+    return 'BILL';
+  }
   if (v.includes('birth') || v.includes('bday') || v.includes('dob')) return 'BIRTHDAY';
   if (
     v.includes('special') ||
@@ -442,22 +710,33 @@ const inferReminderType = (
 
 const inferRecurrence = (
   rawRepeat: string | undefined,
-  type: 'BIRTHDAY' | 'SPECIAL_DAY' | 'GENERAL'
-): 'YEARLY' | 'NONE' | 'DAILY' | 'WEEKLY' | 'MONTHLY' => {
+  type: ReminderType
+): ReminderRecurrence => {
   const v = (rawRepeat || '').trim().toLowerCase();
-  if (!v) return type === 'BIRTHDAY' || type === 'SPECIAL_DAY' ? 'YEARLY' : 'NONE';
+  if (!v) {
+    if (type === 'BIRTHDAY' || type === 'SPECIAL_DAY') return 'YEARLY';
+    if (type === 'BILL') return 'MONTHLY';
+    return 'NONE';
+  }
+  if (v.includes('bi-month') || v.includes('bimonth') || v.includes('bi month') || v.includes('2 month') || v.includes('two month')) {
+    return 'BI_MONTHLY';
+  }
+  if (v.includes('quarter') || v.includes('3 month')) return 'QUARTERLY';
+  if (v.includes('half') || v.includes('semi') || v.includes('6 month')) return 'HALF_YEARLY';
   if (v.includes('year') || v.includes('annual')) return 'YEARLY';
   if (v.includes('month')) return 'MONTHLY';
   if (v.includes('week')) return 'WEEKLY';
   if (v.includes('day') || v.includes('daily')) return 'DAILY';
   if (v.includes('once') || v.includes('one') || v.includes('none') || v.includes('no')) return 'NONE';
-  return type === 'BIRTHDAY' || type === 'SPECIAL_DAY' ? 'YEARLY' : 'NONE';
+  if (type === 'BIRTHDAY' || type === 'SPECIAL_DAY') return 'YEARLY';
+  if (type === 'BILL') return 'MONTHLY';
+  return 'NONE';
 };
 
 export const parseBulkRemindersText = (
   rawText: string,
   options: {
-    defaultType: 'BIRTHDAY' | 'SPECIAL_DAY' | 'GENERAL';
+    defaultType: ReminderType;
     dateOrder: 'DMY' | 'MDY';
   }
 ): ParsedBulkReminderRow[] => {
@@ -535,12 +814,12 @@ export const parseBulkRemindersText = (
 
 export const generateSampleRemindersCsv = (): string => {
   return [
-    'Title or Name,Date,Type,Repeat,Occasion or Relation,Notes',
+    'Title or Name,Date,Type,Repeat,Category or Relation,Notes',
+    'Phone Bill,05/01/2027,Bill,Monthly,Phone Bill,Mobile & broadband postpaid bill',
+    'EB Bill (TANGEDCO),12/01/2027,Bill,Bi-Monthly,EB Bill,Electricity bill every 2 months',
+    'LIC Policy Premium,20/03/2027,Bill,Yearly,LIC / Insurance,Annual LIC premium due',
     'Wedding Anniversary,14/06/2018,Special Day,Yearly,Anniversary,Plan dinner celebration',
-    'Shanmathi,22/08/1993,Birthday,Yearly,Wife,Order cake & flowers',
-    'College Annual Day,15/03/2027,Special Day,Yearly,College Event,Main auditorium',
-    'Independence Day,15/08/2026,Special Day,Yearly,National Holiday,Flag hoisting at 8:30 AM',
-    'NBA Accreditation Renewal,10/11/2026,General,One-time,Department,Submit final dossier'
+    'Shanmathi,22/08/1993,Birthday,Yearly,Wife,Order cake & flowers'
   ].join('\n');
 };
 

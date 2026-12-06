@@ -252,6 +252,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'ownerId', 'type', 'title', 'personName', 'relation',
+          'billCategory', 'amount', 'consumerNumber',
           'date', 'endDate', 'time', 'allDay', 'recurrence',
           'popupMinutesBefore', 'sendEmailReminder', 'phone', 'email',
           'notes', 'isCompleted', 'googleCalendarEventId',
@@ -262,15 +263,18 @@ service cloud.firestore {
         data.id == reminderId &&
         isValidId(data.ownerId) &&
         data.ownerId == request.auth.uid &&
-        data.type in ['BIRTHDAY', 'SPECIAL_DAY', 'GENERAL'] &&
+        data.type in ['BILL', 'BIRTHDAY', 'SPECIAL_DAY', 'GENERAL'] &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 300 &&
         isOptionalString(data, 'personName', 200) &&
         isOptionalString(data, 'relation', 120) &&
+        isOptionalString(data, 'billCategory', 100) &&
+        isOptionalString(data, 'amount', 64) &&
+        isOptionalString(data, 'consumerNumber', 120) &&
         data.date is string && data.date.size() >= 4 && data.date.size() <= 32 &&
         isOptionalString(data, 'endDate', 32) &&
         isOptionalString(data, 'time', 16) &&
         isOptionalBool(data, 'allDay') &&
-        data.recurrence in ['YEARLY', 'NONE', 'DAILY', 'WEEKLY', 'MONTHLY'] &&
+        data.recurrence in ['YEARLY', 'NONE', 'DAILY', 'WEEKLY', 'MONTHLY', 'BI_MONTHLY', 'QUARTERLY', 'HALF_YEARLY'] &&
         isOptionalNumber(data, 'popupMinutesBefore') &&
         isOptionalBool(data, 'sendEmailReminder') &&
         isOptionalString(data, 'phone', 64) &&
@@ -619,7 +623,8 @@ service cloud.firestore {
           ]) ||
           // Action 3: Full reminder edit
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'type', 'title', 'personName', 'relation', 'date', 'endDate',
+            'type', 'title', 'personName', 'relation', 'billCategory', 'amount',
+            'consumerNumber', 'date', 'endDate',
             'time', 'allDay', 'recurrence', 'popupMinutesBefore',
             'sendEmailReminder', 'phone', 'email', 'notes', 'isCompleted',
             'googleCalendarEventId', 'googleCalendarLink', 'googleSyncedAt',

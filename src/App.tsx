@@ -2533,7 +2533,9 @@ export default function App() {
       await persistReminderAuto(finalReminder);
       if (syncedToCalendar) {
         showToast(
-          finalReminder.type === 'BIRTHDAY'
+          finalReminder.type === 'BILL'
+            ? `Saved bill "${finalReminder.title}" & added recurring event to Google Calendar!`
+            : finalReminder.type === 'BIRTHDAY'
             ? `Saved ${finalReminder.personName || finalReminder.title}'s birthday & added yearly event to Google Calendar!`
             : finalReminder.type === 'SPECIAL_DAY'
             ? `Saved Special Day "${finalReminder.title}" & added to Google Calendar!`
@@ -2542,7 +2544,9 @@ export default function App() {
         );
       } else if (!options?.syncToGoogleCalendar) {
         showToast(
-          finalReminder.type === 'BIRTHDAY'
+          finalReminder.type === 'BILL'
+            ? `Saved recurring bill reminder "${finalReminder.title}".`
+            : finalReminder.type === 'BIRTHDAY'
             ? `Saved ${finalReminder.personName || finalReminder.title}'s birthday reminder.`
             : finalReminder.type === 'SPECIAL_DAY'
             ? `Saved Special Day "${finalReminder.title}".`
@@ -3422,11 +3426,13 @@ export default function App() {
         return (
           <CalendarView
             tasks={tasks}
+            reminders={reminders}
             habits={habits}
             habitLogs={habitLogs}
             waterLogs={waterLogs}
             waterTargetMl={habitSettings.water.dailyTargetMl}
             onOpenHabitTracker={() => handleNavigateToView('HABIT_TRACKER')}
+            onOpenReminders={() => handleNavigateToView('REMINDERS')}
             onSelectTask={handleSelectTask}
             onUpdateStatus={handleUpdateStatus}
             onQuickAddForDate={(dateStr) => handleQuickAdd(undefined, dateStr)}
