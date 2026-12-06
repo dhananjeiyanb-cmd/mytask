@@ -14,6 +14,7 @@ import { AssigneeContact, MeetingNote, MeetingPoint } from '../types';
 import {
   assignTaskToPersonGoogleCalendar,
   getCachedAccessToken,
+  getInclusiveDaysCount,
   googleSignInForCalendar,
   initCalendarAuth
 } from '../lib/googleCalendar';
@@ -59,6 +60,8 @@ export const AssignCalendarModal: React.FC<AssignCalendarModalProps> = ({
   const [selectedEmail, setSelectedEmail] = useState<string>('');
   const [taskTitle, setTaskTitle] = useState<string>('');
   const [dueDate, setDueDate] = useState<string>(getTodayFormatted());
+  const [endDate, setEndDate] = useState<string>(getTodayFormatted());
+  const [multiDayMode, setMultiDayMode] = useState<'ALL_DAY_SPAN' | 'DAILY_TIMED'>('ALL_DAY_SPAN');
   const [startTime, setStartTime] = useState<string>('10:00');
   const [durationMinutes, setDurationMinutes] = useState<number>(30);
   const [notes, setNotes] = useState<string>('');
@@ -91,7 +94,10 @@ export const AssignCalendarModal: React.FC<AssignCalendarModalProps> = ({
   useEffect(() => {
     if (!isOpen || !point || !meeting) return;
     setTaskTitle(point.text || '');
-    setDueDate(point.dueDate || meeting.date || getTodayFormatted());
+    const initialDate = point.dueDate || meeting.date || getTodayFormatted();
+    setDueDate(initialDate);
+    setEndDate(initialDate);
+    setMultiDayMode('ALL_DAY_SPAN');
     setStartTime('10:00');
     setDurationMinutes(30);
     setNotes(
@@ -120,6 +126,10 @@ export const AssignCalendarModal: React.FC<AssignCalendarModalProps> = ({
   }, [isOpen, point, meeting]);
 
   if (!isOpen || !meeting || !point) return null;
+
+  const effectiveEndDate = endDate >= dueDate ? endDate : dueDate;
+  const totalDays = getInclusiveDaysCount(dueDate, effectiveEndDate);
+  const isMultiDay = totalDays > 1;
 
   const selectedContact = emailOptions.find(
     c => c.email.toLowerCase() === selectedEmail.toLowerCase()
@@ -206,7 +216,10 @@ export const AssignCalendarModal: React.FC<AssignCalendarModalProps> = ({
           assigneeName: selectedContact?.name || point.owner,
           title: taskTitle.trim(),
           description: notes.trim(),
-          dueDate,
+          startDate: dueDate,
+          endDate: effectiveEndDate,
+          dueDate: effectiveEndDate,
+          multiDayMode,
           startTime,
           durationMinutes,
           sendUpdates: 'all'
@@ -434,49 +447,98 @@ export const AssignCalendarModal: React.FC<AssignCalendarModalProps> = ({
             />
           </div>
 
-          {/* Date, Start Time, Duration */}
-          <div className="grid grid-cols-3 gap-2.5">
+          {/* Start Date, End Date, Start Time, Duration */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div className="space-y-1">
               <label className="font-semibold text-slate-700 dark:text-slate-200 block">
-                Date
+                Start Date
               </label>
               <input
                 type="date"
                 value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
-                className="w-full px-3 py-2 bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl tabular-nums"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1">
-                <Clock className="w-3 h-3" /> Start Time
-              </label>
-              <input
-                type="time"
-                value={startTime}
-                onChange={(e) => setStartTime(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setDueDate(next);
+                  if (next && (!endDate || endDate < next)) {
+                    setEndDate(next);
+                  }
+                }}
                 className="w-full px-3 py-2 bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl tabular-nums"
               />
             </div>
 
             <div className="space-y-1">
               <label className="font-semibold text-slate-700 dark:text-slate-200 block">
-                Duration
+                End Date
               </label>
-              <select
-                value={durationMinutes}
-                onChange={(e) => setDurationMinutes(Number(e.target.value))}
-                className="w-full px-3 py-2 bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl"
-              >
-                <option value={15}>15 mins</option>
-                <option value={30}>30 mins</option>
-                <option value={45}>45 mins</option>
-                <option value={60}>1 hour</option>
-                <option value={90}>1.5 hours</option>
-              </select>
+              <input
+                type="date"
+                value={endDate}
+                min={dueDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="w-full px-3 py-2 bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl tabular-nums"
+              />
             </div>
+
+            {(!isMultiDay || multiDayMode === 'DAILY_TIMED') && (
+              <>
+                <div className="space-y-1">
+                  <label className="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1">
+                    <Clock className="w-3 h-3" /> Start Time
+                  </label>
+                  <input
+                    type="time"
+                    value={startTime}
+                    onChange={(e) => setStartTime(e.target.value)}
+                    className="w-full px-3 py-2 bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl tabular-nums"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="font-semibold text-slate-700 dark:text-slate-200 block">
+                    Duration
+                  </label>
+                  <select
+                    value={durationMinutes}
+                    onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                    className="w-full px-3 py-2 bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl"
+                  >
+                    <option value={15}>15 mins</option>
+                    <option value={30}>30 mins</option>
+                    <option value={45}>45 mins</option>
+                    <option value={60}>1 hour</option>
+                    <option value={90}>1.5 hours</option>
+                  </select>
+                </div>
+              </>
+            )}
           </div>
+
+          {isMultiDay && (
+            <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-[#F7F8FC] dark:bg-slate-800/80 border border-[#ECEEF5] dark:border-slate-700 text-[11.5px]">
+              <span className="font-semibold text-[#6C47FF] dark:text-indigo-300">
+                {totalDays} continuous days:
+              </span>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="radio"
+                  name="assignMultiDayMode"
+                  checked={multiDayMode === 'ALL_DAY_SPAN'}
+                  onChange={() => setMultiDayMode('ALL_DAY_SPAN')}
+                />
+                <span>Continuous All-Day Event</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="radio"
+                  name="assignMultiDayMode"
+                  checked={multiDayMode === 'DAILY_TIMED'}
+                  onChange={() => setMultiDayMode('DAILY_TIMED')}
+                />
+                <span>Daily at {startTime}</span>
+              </label>
+            </div>
+          )}
 
           {/* Notes */}
           <div className="space-y-1">
@@ -509,8 +571,23 @@ export const AssignCalendarModal: React.FC<AssignCalendarModalProps> = ({
             <div className="p-3 rounded-xl bg-[#EEEBFF]/60 dark:bg-indigo-950/40 border border-[#6C47FF]/20 text-[11.5px] text-slate-700 dark:text-slate-200 leading-relaxed space-y-1">
               <div>
                 <strong className="text-[#6C47FF] dark:text-indigo-300">Confirmation:</strong> Clicking{' '}
-                <strong>{token ? 'Confirm & Send to Calendar' : 'Connect Google & Send Invite'}</strong> will create a Google Calendar event on{' '}
-                <strong>{dueDate}</strong> at <strong>{startTime}</strong> and send a direct calendar invite to{' '}
+                <strong>{token ? 'Confirm & Send to Calendar' : 'Connect Google & Send Invite'}</strong> will create a{' '}
+                {isMultiDay ? (
+                  <>
+                    <strong>{totalDays}-day continuous Google Calendar event</strong> from{' '}
+                    <strong>{dueDate}</strong> to <strong>{effectiveEndDate}</strong>
+                    {multiDayMode === 'DAILY_TIMED' ? (
+                      <> (daily at <strong>{startTime}</strong>)</>
+                    ) : (
+                      <> (all-day span)</>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    Google Calendar event on <strong>{dueDate}</strong> at <strong>{startTime}</strong>
+                  </>
+                )}{' '}
+                and send a direct calendar invite to{' '}
                 <strong className="font-mono">{selectedEmail}</strong>.
               </div>
               {!token && (

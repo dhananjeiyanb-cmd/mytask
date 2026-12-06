@@ -25,6 +25,8 @@ import {
   createDailyReminderOnGoogleCalendar, 
   syncTaskToGoogleCalendar,
   fetchGoogleCalendarEvents,
+  getInclusiveDaysCount,
+  formatCalendarEventDateRange,
   CalendarEvent 
 } from '../lib/googleCalendar';
 import { Task } from '../types';
@@ -52,12 +54,16 @@ export const GoogleCalendarModal: React.FC<GoogleCalendarModalProps> = ({
   const [reminderTitle, setReminderTitle] = useState('Daily Task & Work Review');
   const [reminderDescription, setReminderDescription] = useState('');
   const [reminderTime, setReminderTime] = useState('09:00');
-  const [scheduledDate, setScheduledDate] = useState<string>(
-    new Date().toISOString().split('T')[0]
-  );
+  const todayStr = new Date().toISOString().split('T')[0];
+  const [scheduledDate, setScheduledDate] = useState<string>(todayStr);
+  const [scheduledEndDate, setScheduledEndDate] = useState<string>(todayStr);
+  const [multiDayMode, setMultiDayMode] = useState<'ALL_DAY_SPAN' | 'DAILY_TIMED'>('ALL_DAY_SPAN');
   const [popupMinutes, setPopupMinutes] = useState(15);
   const [sendEmail, setSendEmail] = useState(true);
-  const [scheduleMode, setScheduleMode] = useState<'DAILY_REMINDER' | 'EXACT_EVENT'>('DAILY_REMINDER');
+  const [scheduleMode, setScheduleMode] = useState<'DAILY_REMINDER' | 'EXACT_EVENT'>('EXACT_EVENT');
+
+  const eventDaysCount = getInclusiveDaysCount(scheduledDate, scheduledEndDate);
+  const isMultiDayEvent = eventDaysCount > 1;
 
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [createdEventLink, setCreatedEventLink] = useState<string | null>(null);
@@ -117,8 +123,12 @@ export const GoogleCalendarModal: React.FC<GoogleCalendarModalProps> = ({
       }
 
       setReminderDescription(descLines.filter(Boolean).join('\n'));
-      if (task.dueDate) {
-        setScheduledDate(task.dueDate);
+      const taskStart = task.startDate || task.dueDate || todayStr;
+      const taskEnd = task.dueDate && task.dueDate >= taskStart ? task.dueDate : taskStart;
+      setScheduledDate(taskStart);
+      setScheduledEndDate(taskEnd);
+      if (taskEnd > taskStart) {
+        setScheduleMode('EXACT_EVENT');
       }
     }
   };
@@ -205,12 +215,15 @@ export const GoogleCalendarModal: React.FC<GoogleCalendarModalProps> = ({
     }
   };
 
-  // Schedule as Specific Event on Google Calendar
+  // Schedule as Specific 1-Day OR Continuous Multi-Day Event on Google Calendar
   const handleScheduleSpecificTask = async () => {
     if (!token) {
       setErrorMessage('Please connect your Google Account first.');
       return;
     }
+
+    const effectiveEnd = scheduledEndDate >= scheduledDate ? scheduledEndDate : scheduledDate;
+    const totalDays = getInclusiveDaysCount(scheduledDate, effectiveEnd);
 
     setIsSchedulingExactEvent(true);
     setErrorMessage(null);
@@ -221,10 +234,24 @@ export const GoogleCalendarModal: React.FC<GoogleCalendarModalProps> = ({
       const created = await syncTaskToGoogleCalendar(token, {
         title: reminderTitle.replace(/^\[Pending Task\]\s*/, ''),
         description: reminderDescription,
-        dueDate: scheduledDate
+        startDate: scheduledDate,
+        endDate: effectiveEnd,
+        dueDate: effectiveEnd,
+        startTime: reminderTime,
+        multiDayMode,
+        popupMinutesBefore: popupMinutes,
+        emailMinutesBefore: sendEmail ? 30 : undefined
       });
 
-      setSuccessMessage(`Task event scheduled on Google Calendar for ${scheduledDate}!`);
+      if (totalDays > 1) {
+        setSuccessMessage(
+          multiDayMode === 'DAILY_TIMED'
+            ? `Scheduled daily at ${reminderTime} for ${totalDays} continuous days (${scheduledDate} → ${effectiveEnd}) on Google Calendar!`
+            : `Continuous ${totalDays}-day event fixed to Google Calendar (${scheduledDate} → ${effectiveEnd})!`
+        );
+      } else {
+        setSuccessMessage(`Task event scheduled on Google Calendar for ${scheduledDate} at ${reminderTime}!`);
+      }
       if (created.htmlLink) {
         setCreatedEventLink(created.htmlLink);
       }
@@ -236,21 +263,31 @@ export const GoogleCalendarModal: React.FC<GoogleCalendarModalProps> = ({
     }
   };
 
-  // Quick 1-click schedule for any task in list
+  // Quick 1-click schedule for any task in list (supports 1-day and multi-day startDate -> dueDate)
   const handleQuickScheduleTask = async (task: Task) => {
     if (!token) {
       setErrorMessage('Please sign in with Google first.');
       return;
     }
 
+    const startStr = task.startDate || task.dueDate;
+    const endStr = task.dueDate && task.dueDate >= startStr ? task.dueDate : startStr;
+    const days = getInclusiveDaysCount(startStr, endStr);
+
     try {
       const created = await syncTaskToGoogleCalendar(token, {
         title: task.title,
         description: `Priority: ${task.priority} | Category: ${task.category} > ${task.subcategory || ''}\n${task.description || ''}`,
-        dueDate: task.dueDate
+        startDate: startStr,
+        endDate: endStr,
+        dueDate: endStr
       });
 
-      setSuccessMessage(`Task "${task.title}" fixed to Google Calendar on ${task.dueDate}!`);
+      setSuccessMessage(
+        days > 1
+          ? `Task "${task.title}" fixed to Google Calendar for ${days} continuous days (${startStr} → ${endStr})!`
+          : `Task "${task.title}" fixed to Google Calendar on ${endStr}!`
+      );
       if (created.htmlLink) {
         setCreatedEventLink(created.htmlLink);
       }
@@ -418,6 +455,17 @@ export const GoogleCalendarModal: React.FC<GoogleCalendarModalProps> = ({
               <div className="flex items-center gap-1 bg-white dark:bg-slate-800 p-1 rounded-xl border border-indigo-200 dark:border-indigo-800/80 text-xs">
                 <button
                   type="button"
+                  onClick={() => setScheduleMode('EXACT_EVENT')}
+                  className={`px-2.5 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
+                    scheduleMode === 'EXACT_EVENT'
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-indigo-600'
+                  }`}
+                >
+                  Single / Multi-Day Event
+                </button>
+                <button
+                  type="button"
                   onClick={() => setScheduleMode('DAILY_REMINDER')}
                   className={`px-2.5 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
                     scheduleMode === 'DAILY_REMINDER'
@@ -426,17 +474,6 @@ export const GoogleCalendarModal: React.FC<GoogleCalendarModalProps> = ({
                   }`}
                 >
                   Daily Reminder
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setScheduleMode('EXACT_EVENT')}
-                  className={`px-2.5 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
-                    scheduleMode === 'EXACT_EVENT'
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-300 hover:text-indigo-600'
-                  }`}
-                >
-                  Specific Date Event
                 </button>
               </div>
             </div>
@@ -495,7 +532,17 @@ export const GoogleCalendarModal: React.FC<GoogleCalendarModalProps> = ({
               )}
             </div>
 
-            <form onSubmit={handleCreateDailyReminder} className="space-y-4">
+            <form
+              onSubmit={(e) => {
+                if (scheduleMode === 'EXACT_EVENT') {
+                  e.preventDefault();
+                  void handleScheduleSpecificTask();
+                } else {
+                  void handleCreateDailyReminder(e);
+                }
+              }}
+              className="space-y-4"
+            >
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Event / Reminder Title
@@ -523,34 +570,58 @@ export const GoogleCalendarModal: React.FC<GoogleCalendarModalProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
                 {scheduleMode === 'EXACT_EVENT' && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1">
+                        <CalendarIcon className="w-3.5 h-3.5 text-indigo-500" /> Start Date
+                      </label>
+                      <input
+                        type="date"
+                        value={scheduledDate}
+                        onChange={(e) => {
+                          const nextStart = e.target.value;
+                          setScheduledDate(nextStart);
+                          if (nextStart && (!scheduledEndDate || scheduledEndDate < nextStart)) {
+                            setScheduledEndDate(nextStart);
+                          }
+                        }}
+                        required
+                        className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 tabular-nums"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1">
+                        <CalendarIcon className="w-3.5 h-3.5 text-blue-500" /> End Date
+                      </label>
+                      <input
+                        type="date"
+                        value={scheduledEndDate}
+                        min={scheduledDate}
+                        onChange={(e) => setScheduledEndDate(e.target.value)}
+                        required
+                        className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 tabular-nums"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {(scheduleMode === 'DAILY_REMINDER' || !isMultiDayEvent || multiDayMode === 'DAILY_TIMED') && (
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1">
-                      <CalendarIcon className="w-3.5 h-3.5 text-indigo-500" /> Event Date
+                      <Clock className="w-3.5 h-3.5 text-indigo-500" /> Time (HH:MM)
                     </label>
                     <input
-                      type="date"
-                      value={scheduledDate}
-                      onChange={(e) => setScheduledDate(e.target.value)}
+                      type="time"
+                      value={reminderTime}
+                      onChange={(e) => setReminderTime(e.target.value)}
                       required
-                      className="w-full px-3.5 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 tabular-nums"
                     />
                   </div>
                 )}
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5 text-indigo-500" /> Time (HH:MM)
-                  </label>
-                  <input
-                    type="time"
-                    value={reminderTime}
-                    onChange={(e) => setReminderTime(e.target.value)}
-                    required
-                    className="w-full px-3.5 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
-                </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1">
@@ -559,7 +630,7 @@ export const GoogleCalendarModal: React.FC<GoogleCalendarModalProps> = ({
                   <select
                     value={popupMinutes}
                     onChange={(e) => setPopupMinutes(Number(e.target.value))}
-                    className="w-full px-3.5 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
                     <option value={5}>5 minutes before</option>
                     <option value={10}>10 minutes before</option>
@@ -569,6 +640,61 @@ export const GoogleCalendarModal: React.FC<GoogleCalendarModalProps> = ({
                   </select>
                 </div>
               </div>
+
+              {/* Continuous Multi-Day Mode Selector (visible whenever End Date > Start Date) */}
+              {scheduleMode === 'EXACT_EVENT' && isMultiDayEvent && (
+                <div className="p-3 bg-white dark:bg-slate-800/90 rounded-xl border border-blue-200 dark:border-blue-800/80 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-bold text-blue-900 dark:text-blue-200">
+                      Multi-Day Continuous Event ({eventDaysCount} days: {scheduledDate} → {scheduledEndDate})
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                    <label
+                      className={`flex items-start gap-2 p-2.5 rounded-lg border cursor-pointer transition-colors ${
+                        multiDayMode === 'ALL_DAY_SPAN'
+                          ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-400 dark:border-blue-600 text-blue-950 dark:text-blue-100'
+                          : 'bg-slate-50 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="gcalMultiDayMode"
+                        checked={multiDayMode === 'ALL_DAY_SPAN'}
+                        onChange={() => setMultiDayMode('ALL_DAY_SPAN')}
+                        className="mt-0.5 text-blue-600"
+                      />
+                      <div>
+                        <div className="font-semibold">Continuous All-Day Event</div>
+                        <div className="text-[11px] opacity-80">
+                          Spans continuously across all {eventDaysCount} days on Google Calendar
+                        </div>
+                      </div>
+                    </label>
+                    <label
+                      className={`flex items-start gap-2 p-2.5 rounded-lg border cursor-pointer transition-colors ${
+                        multiDayMode === 'DAILY_TIMED'
+                          ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-400 dark:border-blue-600 text-blue-950 dark:text-blue-100'
+                          : 'bg-slate-50 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="gcalMultiDayMode"
+                        checked={multiDayMode === 'DAILY_TIMED'}
+                        onChange={() => setMultiDayMode('DAILY_TIMED')}
+                        className="mt-0.5 text-blue-600"
+                      />
+                      <div>
+                        <div className="font-semibold">Daily Timed Slot ({reminderTime})</div>
+                        <div className="text-[11px] opacity-80">
+                          Repeats at {reminderTime} every day for {eventDaysCount} continuous days
+                        </div>
+                      </div>
+                    </label>
+                  </div>
+                </div>
+              )}
 
               <div className="flex items-center gap-2">
                 <input
@@ -620,7 +746,10 @@ export const GoogleCalendarModal: React.FC<GoogleCalendarModalProps> = ({
                     </>
                   ) : (
                     <>
-                      <CalendarCheck className="w-4 h-4" /> Fix Task Event to Google Calendar ({scheduledDate})
+                      <CalendarCheck className="w-4 h-4" />{' '}
+                      {isMultiDayEvent
+                        ? `Fix ${eventDaysCount}-Day Continuous Event to Google Calendar (${scheduledDate} → ${scheduledEndDate})`
+                        : `Fix Task Event to Google Calendar (${scheduledDate})`}
                     </>
                   )}
                 </button>
@@ -659,7 +788,13 @@ export const GoogleCalendarModal: React.FC<GoogleCalendarModalProps> = ({
                         <span className={`px-1.5 py-0.2 rounded text-[10px] font-semibold ${getPriorityBadgeStyle(t.priority)}`}>
                           {t.priority}
                         </span>
-                        <span>Due: <strong>{t.dueDate}</strong></span>
+                        {t.startDate && t.dueDate && t.startDate < t.dueDate ? (
+                          <span className="text-blue-600 dark:text-blue-400 font-semibold">
+                            {t.startDate} → {t.dueDate} ({getInclusiveDaysCount(t.startDate, t.dueDate)}d)
+                          </span>
+                        ) : (
+                          <span>Due: <strong>{t.dueDate}</strong></span>
+                        )}
                         <span>• {t.category}</span>
                       </div>
                     </div>
@@ -728,11 +863,7 @@ export const GoogleCalendarModal: React.FC<GoogleCalendarModalProps> = ({
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-2">
                           <Clock className="w-3 h-3 text-slate-400" />
-                          <span>
-                            {evt.start.dateTime 
-                              ? new Date(evt.start.dateTime).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })
-                              : evt.start.date}
-                          </span>
+                          <span>{formatCalendarEventDateRange(evt)}</span>
                         </div>
                       </div>
                       {evt.htmlLink && (

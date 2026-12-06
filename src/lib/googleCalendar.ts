@@ -175,7 +175,66 @@ export const createDailyReminderOnGoogleCalendar = async (
   return await response.json();
 };
 
-// Sync a single Task as a Google Calendar Event
+// Timezone-safe YYYY-MM-DD date arithmetic for Google Calendar all-day/multi-day events
+export const addDaysToDateStr = (dateStr: string, days: number): string => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec((dateStr || '').trim());
+  if (!match) return dateStr;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const dt = new Date(Date.UTC(year, month - 1, day + days));
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+export const getInclusiveDaysCount = (startDateStr: string, endDateStr: string): number => {
+  const sMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec((startDateStr || '').trim());
+  const eMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec((endDateStr || '').trim());
+  if (!sMatch || !eMatch) return 1;
+  const startMs = Date.UTC(Number(sMatch[1]), Number(sMatch[2]) - 1, Number(sMatch[3]));
+  const endMs = Date.UTC(Number(eMatch[1]), Number(eMatch[2]) - 1, Number(eMatch[3]));
+  const diffDays = Math.round((endMs - startMs) / 86400000);
+  return diffDays >= 0 ? diffDays + 1 : 1;
+};
+
+export const formatCalendarEventDateRange = (evt: CalendarEvent): string => {
+  if (evt.start?.date) {
+    const startStr = evt.start.date;
+    if (evt.end?.date) {
+      // Google Calendar all-day end.date is exclusive; subtract 1 day for display
+      const inclusiveEnd = addDaysToDateStr(evt.end.date, -1);
+      if (inclusiveEnd > startStr) {
+        const days = getInclusiveDaysCount(startStr, inclusiveEnd);
+        return `${startStr} → ${inclusiveEnd} (${days} days)`;
+      }
+    }
+    return `${startStr} (All day)`;
+  }
+  if (evt.start?.dateTime) {
+    return new Date(evt.start.dateTime).toLocaleString([], {
+      dateStyle: 'short',
+      timeStyle: 'short'
+    });
+  }
+  return '';
+};
+
+const buildLocalDateTime = (dateStr: string, timeHHMM: string): Date => {
+  const [year, month, day] = dateStr.split('-').map(Number);
+  const [hh, mm] = (timeHHMM || '09:00').split(':').map(Number);
+  return new Date(
+    year || new Date().getFullYear(),
+    (month || 1) - 1,
+    day || 1,
+    Number.isFinite(hh) ? hh : 9,
+    Number.isFinite(mm) ? mm : 0,
+    0
+  );
+};
+
+// Sync a single-day OR multi-day continuous Task as a Google Calendar Event
 export const syncTaskToGoogleCalendar = async (
   token: string,
   task: {
@@ -183,34 +242,84 @@ export const syncTaskToGoogleCalendar = async (
     description?: string;
     dueDate?: string;
     startDate?: string;
+    endDate?: string;
     reminderDate?: string;
+    startTime?: string; // HH:mm
+    durationMinutes?: number;
+    multiDayMode?: 'ALL_DAY_SPAN' | 'DAILY_TIMED';
+    allDay?: boolean;
+    popupMinutesBefore?: number;
+    emailMinutesBefore?: number;
   }
 ): Promise<CalendarEvent> => {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  const targetDateStr = task.dueDate || task.reminderDate || task.startDate || new Date().toISOString().split('T')[0];
+  const todayStr = new Date().toISOString().split('T')[0];
 
-  const startDate = new Date(`${targetDateStr}T09:00:00`);
-  const endDate = new Date(`${targetDateStr}T09:30:00`);
+  const rawStart = (task.startDate || task.dueDate || task.endDate || task.reminderDate || todayStr).trim();
+  const rawEnd = (task.endDate || task.dueDate || rawStart).trim();
+  const effectiveStart = rawStart;
+  const effectiveEnd = rawEnd >= rawStart ? rawEnd : rawStart;
+  const daysCount = getInclusiveDaysCount(effectiveStart, effectiveEnd);
+  const isMultiDay = daysCount > 1;
 
-  const eventPayload: CalendarEvent = {
-    summary: `Task: ${task.title}`,
-    description: task.description || 'Scheduled from Todo Work Dashboard',
-    start: {
-      dateTime: startDate.toISOString(),
-      timeZone
-    },
-    end: {
-      dateTime: endDate.toISOString(),
-      timeZone
-    },
-    reminders: {
-      useDefault: false,
-      overrides: [
-        { method: 'popup', minutes: 30 },
-        { method: 'popup', minutes: 10 }
-      ]
-    }
-  };
+  const overrides: Array<{ method: 'popup' | 'email'; minutes: number }> = [];
+  if (task.popupMinutesBefore !== undefined) {
+    overrides.push({ method: 'popup', minutes: task.popupMinutesBefore });
+  }
+  if (task.emailMinutesBefore !== undefined) {
+    overrides.push({ method: 'email', minutes: task.emailMinutesBefore });
+  }
+  if (overrides.length === 0) {
+    overrides.push(
+      { method: 'popup', minutes: 30 },
+      { method: 'popup', minutes: 10 }
+    );
+  }
+
+  let eventPayload: CalendarEvent;
+
+  if ((isMultiDay && task.multiDayMode !== 'DAILY_TIMED') || (!isMultiDay && task.allDay)) {
+    // Continuous multi-day (or single all-day) Google Calendar banner event
+    // Google Calendar API requires exclusive end.date (+1 day after inclusive end date)
+    const exclusiveEndDate = addDaysToDateStr(effectiveEnd, 1);
+    eventPayload = {
+      summary: `Task: ${task.title}`,
+      description: task.description || 'Scheduled from Todo Work Dashboard',
+      start: {
+        date: effectiveStart
+      },
+      end: {
+        date: exclusiveEndDate
+      },
+      reminders: {
+        useDefault: false,
+        overrides
+      }
+    };
+  } else {
+    // Timed single-day event OR daily timed event across continuous days
+    const startDt = buildLocalDateTime(effectiveStart, task.startTime || '09:00');
+    const durationMins = Math.max(15, task.durationMinutes || 30);
+    const endDt = new Date(startDt.getTime() + durationMins * 60 * 1000);
+
+    eventPayload = {
+      summary: `Task: ${task.title}`,
+      description: task.description || 'Scheduled from Todo Work Dashboard',
+      start: {
+        dateTime: startDt.toISOString(),
+        timeZone
+      },
+      end: {
+        dateTime: endDt.toISOString(),
+        timeZone
+      },
+      ...(isMultiDay ? { recurrence: [`RRULE:FREQ=DAILY;COUNT=${daysCount}`] } : {}),
+      reminders: {
+        useDefault: false,
+        overrides
+      }
+    };
+  }
 
   const response = await fetch(
     'https://www.googleapis.com/calendar/v3/calendars/primary/events',
@@ -232,7 +341,7 @@ export const syncTaskToGoogleCalendar = async (
   return await response.json();
 };
 
-// Assign a Meeting Note Task directly to another person's Google Calendar (creates event + sends Calendar invite via sendUpdates=all)
+// Assign a Meeting Note Task directly to another person's Google Calendar (supports 1-day and continuous multi-day events)
 export const assignTaskToPersonGoogleCalendar = async (
   token: string,
   options: {
@@ -240,7 +349,10 @@ export const assignTaskToPersonGoogleCalendar = async (
     assigneeName?: string;
     title: string;
     description?: string;
-    dueDate: string; // YYYY-MM-DD
+    dueDate: string; // YYYY-MM-DD (used as start date if startDate omitted)
+    startDate?: string; // YYYY-MM-DD
+    endDate?: string; // YYYY-MM-DD (inclusive end date for multi-day)
+    multiDayMode?: 'ALL_DAY_SPAN' | 'DAILY_TIMED';
     startTime?: string; // HH:mm
     durationMinutes?: number;
     sendUpdates?: 'all' | 'externalOnly' | 'none';
@@ -252,41 +364,73 @@ export const assignTaskToPersonGoogleCalendar = async (
   }
 
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  const targetDateStr = options.dueDate || new Date().toISOString().split('T')[0];
-  const [hh, mm] = (options.startTime || '10:00').split(':').map(Number);
-  const hours = Number.isFinite(hh) ? hh : 10;
-  const minutes = Number.isFinite(mm) ? mm : 0;
+  const todayStr = new Date().toISOString().split('T')[0];
+  const effectiveStart = (options.startDate || options.dueDate || todayStr).trim();
+  const rawEnd = (options.endDate || options.dueDate || effectiveStart).trim();
+  const effectiveEnd = rawEnd >= effectiveStart ? rawEnd : effectiveStart;
+  const daysCount = getInclusiveDaysCount(effectiveStart, effectiveEnd);
+  const isMultiDay = daysCount > 1;
+
   const durationMins = Math.max(15, options.durationMinutes || 30);
 
-  const [year, month, day] = targetDateStr.split('-').map(Number);
-  const startDate = new Date(year, (month || 1) - 1, day || 1, hours, minutes, 0);
-  const endDate = new Date(startDate.getTime() + durationMins * 60 * 1000);
+  let eventPayload: CalendarEvent;
 
-  const eventPayload: CalendarEvent = {
-    summary: `[Assigned Task] ${options.title.trim()}`,
-    description: options.description || 'Assigned from Meeting Notes (MoM).',
-    start: {
-      dateTime: startDate.toISOString(),
-      timeZone
-    },
-    end: {
-      dateTime: endDate.toISOString(),
-      timeZone
-    },
-    attendees: [
-      {
-        email,
-        displayName: options.assigneeName?.trim() || undefined
+  if (isMultiDay && options.multiDayMode !== 'DAILY_TIMED') {
+    const exclusiveEndDate = addDaysToDateStr(effectiveEnd, 1);
+    eventPayload = {
+      summary: `[Assigned Task] ${options.title.trim()}`,
+      description: options.description || 'Assigned from Meeting Notes (MoM).',
+      start: {
+        date: effectiveStart
+      },
+      end: {
+        date: exclusiveEndDate
+      },
+      attendees: [
+        {
+          email,
+          displayName: options.assigneeName?.trim() || undefined
+        }
+      ],
+      reminders: {
+        useDefault: false,
+        overrides: [
+          { method: 'email', minutes: 60 },
+          { method: 'popup', minutes: 15 }
+        ]
       }
-    ],
-    reminders: {
-      useDefault: false,
-      overrides: [
-        { method: 'email', minutes: 60 },
-        { method: 'popup', minutes: 15 }
-      ]
-    }
-  };
+    };
+  } else {
+    const startDate = buildLocalDateTime(effectiveStart, options.startTime || '10:00');
+    const endDate = new Date(startDate.getTime() + durationMins * 60 * 1000);
+
+    eventPayload = {
+      summary: `[Assigned Task] ${options.title.trim()}`,
+      description: options.description || 'Assigned from Meeting Notes (MoM).',
+      start: {
+        dateTime: startDate.toISOString(),
+        timeZone
+      },
+      end: {
+        dateTime: endDate.toISOString(),
+        timeZone
+      },
+      ...(isMultiDay ? { recurrence: [`RRULE:FREQ=DAILY;COUNT=${daysCount}`] } : {}),
+      attendees: [
+        {
+          email,
+          displayName: options.assigneeName?.trim() || undefined
+        }
+      ],
+      reminders: {
+        useDefault: false,
+        overrides: [
+          { method: 'email', minutes: 60 },
+          { method: 'popup', minutes: 15 }
+        ]
+      }
+    };
+  }
 
   const sendUpdates = options.sendUpdates || 'all';
   const response = await fetch(

@@ -43,6 +43,7 @@ import {
   getCategoryLabel
 } from '../utils/taskUtils';
 import { autoFixTaskToGoogleWorkspace, getCurrentGoogleAccount } from '../lib/googleSync';
+import { getInclusiveDaysCount } from '../lib/googleCalendar';
 import { googleSignInForWorkspace } from '../lib/googleTasks';
 import { setCachedGoogleToken } from '../lib/googleAuthHelper';
 
@@ -1696,9 +1697,16 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                   onChange={(e) => setAutoSyncCalendar(e.target.checked)}
                   className="rounded-sm border-slate-300 text-indigo-600 focus:ring-indigo-500 w-4 h-4"
                 />
-                <div className="flex items-center gap-1.5 text-xs text-slate-800 dark:text-slate-200 font-semibold">
-                  <Calendar className="w-4 h-4 text-blue-500" />
-                  <span>Auto-Fix to Google Calendar</span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs text-slate-800 dark:text-slate-200 font-semibold">
+                    <Calendar className="w-4 h-4 text-blue-500 shrink-0" />
+                    <span>Auto-Fix to Google Calendar</span>
+                  </div>
+                  {startDate && dueDate && startDate < dueDate && (
+                    <div className="text-[10.5px] text-blue-600 dark:text-blue-400 font-medium mt-0.5">
+                      Continuous {getInclusiveDaysCount(startDate, dueDate)}-day event ({startDate} → {dueDate})
+                    </div>
+                  )}
                 </div>
               </label>
 
