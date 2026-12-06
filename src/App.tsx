@@ -745,6 +745,19 @@ export default function App() {
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
+  const [isRightPanelOpen, setIsRightPanelOpen] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('exec_portal_right_panel_open_v1');
+      if (saved === 'false') return false;
+    } catch {}
+    return true;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('exec_portal_right_panel_open_v1', String(isRightPanelOpen));
+    } catch {}
+  }, [isRightPanelOpen]);
 
   // 4. Modal States
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
@@ -2190,6 +2203,8 @@ export default function App() {
           authUser={authUser}
           onSignOut={handleSignOut}
           onSignInFirebase={() => setIsLocalMode(false)}
+          isRightPanelOpen={isRightPanelOpen}
+          onToggleRightPanel={() => setIsRightPanelOpen(prev => !prev)}
         />
 
         {/* Floating Auto-Sync Notification Banner */}
@@ -2227,15 +2242,18 @@ export default function App() {
       </div>
 
       {/* Right Pastel Schedule & Live Daily Working Column (xl screens) */}
-      <RightSchedulePanel
-        tasks={tasks}
-        unreadNotificationCount={notifications.length}
-        activeTimer={activeTimer}
-        onOpenNotifications={() => setIsNotificationOpen(true)}
-        onSelectTask={handleSelectTask}
-        onNavigateView={handleNavigateToView}
-        onQuickAdd={() => handleQuickAdd()}
-      />
+      {isRightPanelOpen && (
+        <RightSchedulePanel
+          tasks={tasks}
+          unreadNotificationCount={notifications.length}
+          activeTimer={activeTimer}
+          onOpenNotifications={() => setIsNotificationOpen(true)}
+          onSelectTask={handleSelectTask}
+          onNavigateView={handleNavigateToView}
+          onQuickAdd={() => handleQuickAdd()}
+          onHide={() => setIsRightPanelOpen(false)}
+        />
+      )}
 
       {/* Task Creation / Editing Modal */}
       <TaskFormModal

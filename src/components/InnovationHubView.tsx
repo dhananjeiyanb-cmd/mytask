@@ -54,7 +54,7 @@ export const InnovationHubView: React.FC<InnovationHubViewProps> = ({
         <div>
           <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-slate-100 flex items-center gap-2">
             <Lightbulb className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
-            Innovation Hub & Student Startup Tracker
+            Brain Campus &amp; Student Startup Tracker
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
             Track hackathons, patent applications, project expos, incubation, and state/national awards.
@@ -66,7 +66,7 @@ export const InnovationHubView: React.FC<InnovationHubViewProps> = ({
           className="py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm rounded-xl flex items-center gap-2 shadow-md cursor-pointer"
         >
           <Plus className="w-4 h-4" />
-          <span>Add Innovation Activity</span>
+          <span>Add Brain Campus Activity</span>
         </button>
       </div>
 
@@ -220,7 +220,7 @@ export const InnovationHubView: React.FC<InnovationHubViewProps> = ({
       {/* Innovation Task Cards Grid */}
       <div>
         <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 mb-3">
-          Innovation Hub Task Cards
+          Brain Campus Task Cards
         </h3>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredTasks.map((task) => (

@@ -392,7 +392,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
               {task.innovation && task.innovation.eventName && (
                 <div className="p-4 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl space-y-2">
                   <h4 className="font-bold text-emerald-900 dark:text-emerald-200 text-xs uppercase tracking-wider">
-                    🏆 Innovation Hub Activity
+                    🏆 Brain Campus Activity
                   </h4>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
                     <div><span className="text-emerald-700 dark:text-emerald-400">Event:</span> <strong className="text-emerald-950 dark:text-emerald-100">{task.innovation.eventName}</strong></div>

@@ -72,7 +72,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'DEPARTMENT_WORK', label: 'Department Work' },
     { id: 'FOLLOW_UPS', label: 'Follow-ups' },
     { id: 'INSTITUTIONAL_WORK', label: 'Institutional Work' },
-    { id: 'INNOVATION_HUB', label: 'Innovation Hub' },
+    { id: 'INNOVATION_HUB', label: 'Brain Campus' },
   ];
 
   const personalGroups: Array<{ id: ViewMode; label: string }> = [

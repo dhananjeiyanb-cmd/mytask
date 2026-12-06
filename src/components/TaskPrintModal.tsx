@@ -276,7 +276,7 @@ export const TaskPrintModal: React.FC<TaskPrintModalProps> = ({
           {task.innovation && task.innovation.eventName && (
             <div className="space-y-1.5">
               <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 border-b border-slate-200 pb-1">
-                4. Innovation Hub & Competition Details
+                4. Brain Campus &amp; Competition Details
               </h2>
               <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
                 <div><span className="text-slate-500">Event:</span> <strong className="text-slate-900">{task.innovation.eventName}</strong></div>

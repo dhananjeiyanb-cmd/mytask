@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Bell, Clock, Play, Square, Calendar, Plus } from 'lucide-react';
+import { Bell, Clock, Play, Square, Calendar, Plus, PanelRightClose } from 'lucide-react';
 import { Task, ViewMode } from '../types';
 import { getTodayFormatted } from '../utils/taskUtils';
 import { ActiveTimerState, formatMinutesToReadable, formatTime12h } from './DailyWorkingView';
@@ -12,6 +12,7 @@ interface RightSchedulePanelProps {
   onSelectTask: (task: Task) => void;
   onNavigateView: (view: ViewMode) => void;
   onQuickAdd: () => void;
+  onHide?: () => void;
 }
 
 const PASTEL_CARDS = [
@@ -28,7 +29,8 @@ export const RightSchedulePanel: React.FC<RightSchedulePanelProps> = ({
   onOpenNotifications,
   onSelectTask,
   onNavigateView,
-  onQuickAdd
+  onQuickAdd,
+  onHide
 }) => {
   const today = getTodayFormatted();
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -121,28 +123,45 @@ export const RightSchedulePanel: React.FC<RightSchedulePanelProps> = ({
 
   return (
     <aside className="hidden xl:flex w-80 shrink-0 bg-white dark:bg-[#0D121F] border-l border-[#ECEEF5] dark:border-slate-800/80 flex-col h-full overflow-y-auto custom-scrollbar p-6 space-y-6">
-      {/* Top Right Utility Strip matching reference screenshot (Notification + Vibrant Mint Counter Box) */}
-      <div className="flex items-center justify-end gap-3">
-        <button
-          onClick={onOpenNotifications}
-          className="p-2.5 text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer relative"
-          title="Notifications & Reminders"
-        >
-          <Bell className="w-4 h-4" />
-          {unreadNotificationCount > 0 && (
-            <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 bg-rose-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center tabular-nums">
-              {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
-            </span>
-          )}
-        </button>
+      {/* Top Right Utility Strip (Hide toggle + Notification + Counter Box) */}
+      <div className="flex items-center justify-between gap-2">
+        {onHide ? (
+          <button
+            type="button"
+            onClick={onHide}
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-[#1A1D2B] dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+            title="Hide Today's Working window"
+            aria-label="Hide Today's Working window"
+          >
+            <PanelRightClose className="w-4 h-4" />
+            <span>Hide</span>
+          </button>
+        ) : (
+          <div />
+        )}
 
-        <button
-          onClick={() => onNavigateView('DAILY_WORKING')}
-          className="h-10 min-w-10 px-3 rounded-xl bg-[#22C59B] hover:bg-[#1BB18A] text-white font-bold text-sm shadow-sm shadow-emerald-500/20 flex items-center justify-center transition-colors cursor-pointer tabular-nums"
-          title={`${activeCount} active tasks — click to open Daily Working`}
-        >
-          {activeCount}
-        </button>
+        <div className="flex items-center gap-2.5">
+          <button
+            onClick={onOpenNotifications}
+            className="p-2.5 text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer relative"
+            title="Notifications & Reminders"
+          >
+            <Bell className="w-4 h-4" />
+            {unreadNotificationCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 bg-rose-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center tabular-nums">
+                {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => onNavigateView('DAILY_WORKING')}
+            className="h-10 min-w-10 px-3 rounded-xl bg-[#22C59B] hover:bg-[#1BB18A] text-white font-bold text-sm shadow-sm shadow-emerald-500/20 flex items-center justify-center transition-colors cursor-pointer tabular-nums"
+            title={`${activeCount} active tasks — click to open Daily Working`}
+          >
+            {activeCount}
+          </button>
+        </div>
       </div>
 
       {/* Section Title */}

@@ -196,7 +196,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       { id: 'DEPARTMENT_WORK', label: 'Department Work', icon: Building2, color: 'text-blue-500 bg-blue-500' },
       { id: 'FOLLOW_UPS', label: 'Follow-ups', icon: Users, color: 'text-purple-500 bg-purple-500' },
       { id: 'INSTITUTIONAL_WORK', label: 'Institutional Work', icon: Landmark, color: 'text-indigo-500 bg-indigo-500' },
-      { id: 'INNOVATION_HUB', label: 'Innovation Hub', icon: Lightbulb, color: 'text-emerald-500 bg-emerald-500' },
+      { id: 'INNOVATION_HUB', label: 'Brain Campus', icon: Lightbulb, color: 'text-emerald-500 bg-emerald-500' },
       { id: 'PERSONAL_WORK', label: 'Personal Work', icon: User, color: 'text-amber-500 bg-amber-500' },
       { id: 'HOME_WORKS', label: 'Home Works', icon: Home, color: 'text-teal-500 bg-teal-500' },
     ];
@@ -308,7 +308,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     { name: 'Department', count: safeTasks.filter(t => t && t.category === 'DEPARTMENT_WORK').length, completed: safeTasks.filter(t => t.category === 'DEPARTMENT_WORK' && t.status === 'COMPLETED').length, fill: '#3b82f6' },
     { name: 'Follow-ups', count: safeTasks.filter(t => t && t.category === 'FOLLOW_UPS').length, completed: safeTasks.filter(t => t.category === 'FOLLOW_UPS' && t.status === 'COMPLETED').length, fill: '#a855f7' },
     { name: 'Institutional', count: safeTasks.filter(t => t && t.category === 'INSTITUTIONAL_WORK').length, completed: safeTasks.filter(t => t.category === 'INSTITUTIONAL_WORK' && t.status === 'COMPLETED').length, fill: '#6366f1' },
-    { name: 'Innovation', count: safeTasks.filter(t => t && t.category === 'INNOVATION_HUB').length, completed: safeTasks.filter(t => t.category === 'INNOVATION_HUB' && t.status === 'COMPLETED').length, fill: '#10b981' },
+    { name: 'Brain Campus', count: safeTasks.filter(t => t && t.category === 'INNOVATION_HUB').length, completed: safeTasks.filter(t => t.category === 'INNOVATION_HUB' && t.status === 'COMPLETED').length, fill: '#10b981' },
     { name: 'Personal', count: safeTasks.filter(t => t && t.category === 'PERSONAL_WORK').length, completed: safeTasks.filter(t => t.category === 'PERSONAL_WORK' && t.status === 'COMPLETED').length, fill: '#f59e0b' },
     { name: 'Home', count: safeTasks.filter(t => t && t.category === 'HOME_WORKS').length, completed: safeTasks.filter(t => t.category === 'HOME_WORKS' && t.status === 'COMPLETED').length, fill: '#14b8a6' },
   ];

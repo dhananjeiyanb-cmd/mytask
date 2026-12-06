@@ -116,7 +116,7 @@ export const CategoryProductivityProgress: React.FC<CategoryProductivityProgress
     },
     {
       id: 'INNOVATION_HUB',
-      label: 'Innovation Hub',
+      label: 'Brain Campus',
       icon: Lightbulb,
       colorClass: {
         bg: 'bg-emerald-50 dark:bg-emerald-950/30',

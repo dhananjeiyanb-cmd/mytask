@@ -11,7 +11,9 @@ import {
   Database,
   Clock,
   LogOut,
-  Cloud
+  Cloud,
+  PanelRightOpen,
+  PanelRightClose
 } from 'lucide-react';
 import { Task, NotificationItem } from '../types';
 
@@ -45,6 +47,8 @@ interface HeaderProps {
   authUser?: HeaderAuthUser | null;
   onSignOut?: () => void;
   onSignInFirebase?: () => void;
+  isRightPanelOpen?: boolean;
+  onToggleRightPanel?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -65,7 +69,9 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleDarkMode = () => {},
   authUser,
   onSignOut,
-  onSignInFirebase
+  onSignInFirebase,
+  isRightPanelOpen = true,
+  onToggleRightPanel
 }) => {
   const unreadCount =
     unreadNotificationCount !== undefined
@@ -142,10 +148,10 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
-          {/* Notifications button visible below xl (on xl it sits in the right panel) */}
+          {/* Notifications button visible below xl or whenever Today's Working right panel is hidden */}
           <button
             onClick={handleNotifToggle}
-            className="xl:hidden relative p-2 text-slate-500 dark:text-slate-400 hover:text-[#6C47FF] hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+            className={`${isRightPanelOpen ? 'xl:hidden ' : ''}relative p-2 text-slate-500 dark:text-slate-400 hover:text-[#6C47FF] hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer`}
             title="Notifications"
           >
             <Bell className="w-4 h-4" />
@@ -171,6 +177,29 @@ export const Header: React.FC<HeaderProps> = ({
               title="Settings & Data Management"
             >
               <Settings className="w-4 h-4" />
+            </button>
+          )}
+
+          {onToggleRightPanel && (
+            <button
+              type="button"
+              onClick={onToggleRightPanel}
+              className={`hidden xl:inline-flex items-center gap-1.5 rounded-xl transition-colors cursor-pointer ${
+                isRightPanelOpen
+                  ? 'p-2 text-slate-500 dark:text-slate-400 hover:text-[#6C47FF] hover:bg-slate-100 dark:hover:bg-slate-800'
+                  : 'px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:text-[#6C47FF] border border-[#E3E6F0] dark:border-slate-700'
+              }`}
+              title={isRightPanelOpen ? "Hide Today's Working window" : "Show Today's Working window"}
+              aria-label={isRightPanelOpen ? "Hide Today's Working window" : "Show Today's Working window"}
+            >
+              {isRightPanelOpen ? (
+                <PanelRightClose className="w-4 h-4" />
+              ) : (
+                <>
+                  <PanelRightOpen className="w-3.5 h-3.5" />
+                  <span>Today&apos;s Working</span>
+                </>
+              )}
             </button>
           )}
 

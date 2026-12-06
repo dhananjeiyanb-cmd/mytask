@@ -1426,7 +1426,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
             <div className="border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20 p-4 rounded-xl space-y-3">
               <h4 className="font-bold text-emerald-900 dark:text-emerald-300 text-xs sm:text-sm flex items-center gap-1.5">
                 <Lightbulb className="w-4 h-4 text-emerald-600" />
-                Innovation Hub & Hackathon Details
+                Brain Campus &amp; Hackathon Details
               </h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                 <div>

@@ -5,7 +5,7 @@ export const DEFAULT_CATEGORIES: CustomCategoryItem[] = [
   { id: 'DEPARTMENT_WORK', label: 'Department Work' },
   { id: 'FOLLOW_UPS', label: 'Follow-ups' },
   { id: 'INSTITUTIONAL_WORK', label: 'Institutional Work' },
-  { id: 'INNOVATION_HUB', label: 'Innovation Hub' },
+  { id: 'INNOVATION_HUB', label: 'Brain Campus' },
   { id: 'PERSONAL_WORK', label: 'Personal Work' },
   { id: 'HOME_WORKS', label: 'Home Works' }
 ];
