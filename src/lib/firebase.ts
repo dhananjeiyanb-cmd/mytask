@@ -377,6 +377,9 @@ const buildMeetingPayload = (
   }
   payload.updatedAt = serverTimestamp();
 
+  if (typeof meeting.notes === 'string') {
+    payload.notes = clampStr(meeting.notes, 50000);
+  }
   if (typeof meeting.nextMeetingDate === 'string') {
     payload.nextMeetingDate = clampStr(meeting.nextMeetingDate, 32);
   }

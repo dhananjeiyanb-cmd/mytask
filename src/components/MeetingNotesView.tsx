@@ -20,7 +20,9 @@ import {
   UserCheck,
   ArrowRight,
   CheckCircle2,
-  Send
+  Send,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import {
   AssigneeContact,
@@ -119,11 +121,13 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
   const [department, setDepartment] = useState<string>('');
   const [attendeesInput, setAttendeesInput] = useState<string>('');
   const [agenda, setAgenda] = useState<string>('');
+  const [meetingNotes, setMeetingNotes] = useState<string>('');
   const [summary, setSummary] = useState<string>('');
   const [nextMeetingDate, setNextMeetingDate] = useState<string>('');
   const [preparedBy, setPreparedBy] = useState<string>('');
   const [approvedBy, setApprovedBy] = useState<string>('');
   const [points, setPoints] = useState<MeetingPoint[]>([]);
+  const [showMeetingDetails, setShowMeetingDetails] = useState<boolean>(false);
 
   // Inline point composer state
   const [newPointText, setNewPointText] = useState<string>('');
@@ -188,6 +192,7 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
         department,
         attendeesInput,
         agenda,
+        meetingNotes,
         summary,
         nextMeetingDate,
         preparedBy,
@@ -205,6 +210,7 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
       department,
       attendeesInput,
       agenda,
+      meetingNotes,
       summary,
       nextMeetingDate,
       preparedBy,
@@ -226,11 +232,13 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
     setDepartment('');
     setAttendeesInput('');
     setAgenda('');
+    setMeetingNotes('');
     setSummary('');
     setNextMeetingDate('');
     setPreparedBy('');
     setApprovedBy('');
     setPoints([]);
+    setShowMeetingDetails(false);
     setAutoSaveStatus('idle');
     skipNextBaselineResetRef.current = true;
     setActiveSubTab('EDITOR');
@@ -248,11 +256,13 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
     setDepartment(meeting.department || '');
     setAttendeesInput((meeting.attendees || []).join(', '));
     setAgenda(meeting.agenda || '');
+    setMeetingNotes(meeting.notes || '');
     setSummary(meeting.summary || '');
     setNextMeetingDate(meeting.nextMeetingDate || '');
     setPreparedBy(meeting.preparedBy || '');
     setApprovedBy(meeting.approvedBy || '');
     setPoints(meeting.points || []);
+    setShowMeetingDetails(false);
     setAutoSaveStatus('idle');
     skipNextBaselineResetRef.current = true;
     setActiveSubTab('EDITOR');
@@ -276,7 +286,7 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
     if (activeSubTab !== 'EDITOR') return;
     if (skipNextBaselineResetRef.current) return;
     if (!baselineSnapshotRef.current || editorSnapshot === baselineSnapshotRef.current) return;
-    if (!title.trim() && points.length === 0) return;
+    if (!title.trim() && !meetingNotes.trim() && points.length === 0) return;
 
     const timer = window.setTimeout(async () => {
       const meetingObj = buildMeetingFromDraft();
@@ -293,7 +303,7 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
     }, 750);
 
     return () => window.clearTimeout(timer);
-  }, [activeSubTab, editorSnapshot, title, points.length]);
+  }, [activeSubTab, editorSnapshot, title, meetingNotes, points.length]);
 
   const handleAddPointToDraft = () => {
     if (!newPointText.trim()) {
@@ -376,6 +386,7 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
         .map(s => s.trim())
         .filter(Boolean),
       agenda: agenda.trim(),
+      notes: meetingNotes.trim(),
       summary: summary.trim(),
       points,
       nextMeetingDate: nextMeetingDate || undefined,
@@ -470,6 +481,7 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
         m.chairperson?.toLowerCase().includes(q) ||
         m.department?.toLowerCase().includes(q) ||
         m.agenda?.toLowerCase().includes(q) ||
+        m.notes?.toLowerCase().includes(q) ||
         m.points?.some(p => p.text.toLowerCase().includes(q) || p.owner?.toLowerCase().includes(q))
     );
   }, [meetings, searchQuery]);
@@ -505,14 +517,15 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
       `Venue: ${meeting.venue || '—'} | Chairperson: ${meeting.chairperson || '—'}`,
       `Attendees: ${(meeting.attendees || []).join(', ') || '—'}`,
       `Agenda: ${meeting.agenda || '—'}`,
+      meeting.notes ? `NOTES:\n${meeting.notes}` : '',
       '------------------------------------------------------------',
-      'POINTS & ACTION ITEMS:',
+      'DISCUSSION POINTS, ACTION ITEMS & FOLLOW-UPS:',
       ...(meeting.points || []).map(
         (p, idx) =>
           `${idx + 1}. [${p.type.replace('_', ' ')}] ${p.text}${p.owner ? ` — Owner: ${p.owner}` : ''}${p.dueDate ? ` (Due: ${p.dueDate})` : ''}${p.remarks ? ` | Remarks: ${p.remarks}` : ''}`
       ),
       '------------------------------------------------------------',
-      meeting.summary ? `Summary: ${meeting.summary}` : '',
+      meeting.summary ? `Closing Notes / Summary: ${meeting.summary}` : '',
       meeting.nextMeetingDate ? `Next Meeting: ${meeting.nextMeetingDate}` : ''
     ].filter(Boolean);
 
@@ -708,6 +721,11 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
                             {meeting.agenda}
                           </p>
                         )}
+                        {meeting.notes && (
+                          <p className="text-xs text-slate-600 dark:text-slate-300 bg-[#F7F8FC] dark:bg-slate-800/70 border border-[#ECEEF5] dark:border-slate-700/70 rounded-xl px-3 py-2 mt-1.5 whitespace-pre-wrap line-clamp-3">
+                            {meeting.notes}
+                          </p>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -866,14 +884,26 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
 
       {/* ================================================================= */}
       {/* TAB 2: CREATE / EDIT MEETING NOTE & POINTS                        */}
+      {/* Order: 1. Notes -> 2. Discussion Points, Action Items & Follow-ups -> 3. Closing Notes & Signatories */}
       {/* ================================================================= */}
       {activeSubTab === 'EDITOR' && (
         <div className="space-y-6">
+          {/* 1. MEETING NOTES (First) */}
           <div className="bg-white dark:bg-slate-900 border border-[#ECEEF5] dark:border-slate-800 rounded-2xl p-6 space-y-5">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-[#1A1D2B] dark:text-white">
-                Meeting Details
-              </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-6 h-6 rounded-lg bg-[#EEEBFF] dark:bg-indigo-950 text-[#6C47FF] dark:text-indigo-300 text-xs font-bold inline-flex items-center justify-center">
+                  1
+                </span>
+                <div>
+                  <h2 className="text-sm font-bold text-[#1A1D2B] dark:text-white">
+                    Meeting Notes
+                  </h2>
+                  <p className="text-[11.5px] text-slate-500">
+                    Start by writing your meeting notes, then capture Discussion Points &amp; Closing Notes below.
+                  </p>
+                </div>
+              </div>
               {autoSaveStatus === 'saving' && (
                 <span className="text-[11px] font-medium text-slate-400">
                   Saving to database...
@@ -888,7 +918,7 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 text-xs">
-              <div className="md:col-span-6 space-y-1">
+              <div className="md:col-span-9 space-y-1">
                 <label className="font-semibold text-slate-600 dark:text-slate-300 block">
                   Meeting Title *
                 </label>
@@ -898,19 +928,6 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="e.g. Department Weekly Review & Accreditation Planning"
                   className="w-full px-3.5 py-2.5 bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-[#6C47FF]"
-                />
-              </div>
-
-              <div className="md:col-span-3 space-y-1">
-                <label className="font-semibold text-slate-600 dark:text-slate-300 block">
-                  MoM Ref Number
-                </label>
-                <input
-                  type="text"
-                  value={refNumber}
-                  onChange={(e) => setRefNumber(e.target.value)}
-                  placeholder="MOM-2026-001"
-                  className="w-full px-3.5 py-2.5 font-mono bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl"
                 />
               </div>
 
@@ -926,107 +943,163 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
                 />
               </div>
 
-              <div className="md:col-span-2 space-y-1">
+              <div className="md:col-span-12 space-y-1.5">
                 <label className="font-semibold text-slate-600 dark:text-slate-300 block">
-                  Start Time
+                  Notes
                 </label>
-                <input
-                  type="time"
-                  value={startTime}
-                  onChange={(e) => setStartTime(e.target.value)}
-                  className="w-full px-3 py-2.5 bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl tabular-nums"
-                />
-              </div>
-
-              <div className="md:col-span-2 space-y-1">
-                <label className="font-semibold text-slate-600 dark:text-slate-300 block">
-                  End Time
-                </label>
-                <input
-                  type="time"
-                  value={endTime}
-                  onChange={(e) => setEndTime(e.target.value)}
-                  className="w-full px-3 py-2.5 bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl tabular-nums"
-                />
-              </div>
-
-              <div className="md:col-span-4 space-y-1">
-                <label className="font-semibold text-slate-600 dark:text-slate-300 block">
-                  Venue / Online Link
-                </label>
-                <input
-                  type="text"
-                  value={venue}
-                  onChange={(e) => setVenue(e.target.value)}
-                  placeholder="Conference Hall / Google Meet"
-                  className="w-full px-3.5 py-2.5 bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl"
-                />
-              </div>
-
-              <div className="md:col-span-4 space-y-1">
-                <label className="font-semibold text-slate-600 dark:text-slate-300 block">
-                  Chairperson / Host
-                </label>
-                <input
-                  type="text"
-                  value={chairperson}
-                  onChange={(e) => setChairperson(e.target.value)}
-                  placeholder="Name & designation"
-                  className="w-full px-3.5 py-2.5 bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl"
-                />
-              </div>
-
-              <div className="md:col-span-4 space-y-1">
-                <label className="font-semibold text-slate-600 dark:text-slate-300 block">
-                  Department / Team
-                </label>
-                <input
-                  type="text"
-                  value={department}
-                  onChange={(e) => setDepartment(e.target.value)}
-                  placeholder="Department or committee name"
-                  className="w-full px-3.5 py-2.5 bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl"
-                />
-              </div>
-
-              <div className="md:col-span-8 space-y-1">
-                <label className="font-semibold text-slate-600 dark:text-slate-300 block">
-                  Attendees (comma separated)
-                </label>
-                <input
-                  type="text"
-                  value={attendeesInput}
-                  onChange={(e) => setAttendeesInput(e.target.value)}
-                  placeholder="Member 1, Member 2, Member 3..."
-                  className="w-full px-3.5 py-2.5 bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl"
-                />
-              </div>
-
-              <div className="md:col-span-12 space-y-1">
-                <label className="font-semibold text-slate-600 dark:text-slate-300 block">
-                  Meeting Agenda / Objective
-                </label>
-                <input
-                  type="text"
-                  value={agenda}
-                  onChange={(e) => setAgenda(e.target.value)}
-                  placeholder="Main purpose and topics to cover in this meeting..."
-                  className="w-full px-3.5 py-2.5 bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl"
+                <textarea
+                  rows={6}
+                  value={meetingNotes}
+                  onChange={(e) => setMeetingNotes(e.target.value)}
+                  placeholder="Write your meeting notes, key points discussed, observations, or raw minutes here..."
+                  className="w-full px-4 py-3 bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-[#6C47FF] leading-relaxed"
                 />
               </div>
             </div>
+
+            {/* Collapsible MoM Header Details (Ref, Time, Venue, Chairperson, Department, Attendees, Agenda) */}
+            <div className="pt-2 border-t border-[#ECEEF5] dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setShowMeetingDetails(prev => !prev)}
+                className="w-full flex items-center justify-between gap-2 py-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-[#6C47FF] dark:hover:text-indigo-400 transition-colors cursor-pointer"
+              >
+                <span className="flex flex-wrap items-center gap-2">
+                  <span>MoM Details (Ref, Time, Venue, Chairperson, Attendees, Agenda)</span>
+                  <span className="font-mono text-[11px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500">
+                    {refNumber || 'Auto Ref'} · {formatTime12h(startTime)} – {formatTime12h(endTime)}
+                  </span>
+                </span>
+                {showMeetingDetails ? (
+                  <ChevronUp className="w-4 h-4 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 shrink-0" />
+                )}
+              </button>
+
+              {showMeetingDetails && (
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-4 text-xs pt-4">
+                  <div className="md:col-span-4 space-y-1">
+                    <label className="font-semibold text-slate-600 dark:text-slate-300 block">
+                      MoM Ref Number
+                    </label>
+                    <input
+                      type="text"
+                      value={refNumber}
+                      onChange={(e) => setRefNumber(e.target.value)}
+                      placeholder="MOM-2026-001"
+                      className="w-full px-3.5 py-2.5 font-mono bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl"
+                    />
+                  </div>
+
+                  <div className="md:col-span-4 space-y-1">
+                    <label className="font-semibold text-slate-600 dark:text-slate-300 block">
+                      Start Time
+                    </label>
+                    <input
+                      type="time"
+                      value={startTime}
+                      onChange={(e) => setStartTime(e.target.value)}
+                      className="w-full px-3 py-2.5 bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl tabular-nums"
+                    />
+                  </div>
+
+                  <div className="md:col-span-4 space-y-1">
+                    <label className="font-semibold text-slate-600 dark:text-slate-300 block">
+                      End Time
+                    </label>
+                    <input
+                      type="time"
+                      value={endTime}
+                      onChange={(e) => setEndTime(e.target.value)}
+                      className="w-full px-3 py-2.5 bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl tabular-nums"
+                    />
+                  </div>
+
+                  <div className="md:col-span-4 space-y-1">
+                    <label className="font-semibold text-slate-600 dark:text-slate-300 block">
+                      Venue / Online Link
+                    </label>
+                    <input
+                      type="text"
+                      value={venue}
+                      onChange={(e) => setVenue(e.target.value)}
+                      placeholder="Conference Hall / Google Meet"
+                      className="w-full px-3.5 py-2.5 bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl"
+                    />
+                  </div>
+
+                  <div className="md:col-span-4 space-y-1">
+                    <label className="font-semibold text-slate-600 dark:text-slate-300 block">
+                      Chairperson / Host
+                    </label>
+                    <input
+                      type="text"
+                      value={chairperson}
+                      onChange={(e) => setChairperson(e.target.value)}
+                      placeholder="Name & designation"
+                      className="w-full px-3.5 py-2.5 bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl"
+                    />
+                  </div>
+
+                  <div className="md:col-span-4 space-y-1">
+                    <label className="font-semibold text-slate-600 dark:text-slate-300 block">
+                      Department / Team
+                    </label>
+                    <input
+                      type="text"
+                      value={department}
+                      onChange={(e) => setDepartment(e.target.value)}
+                      placeholder="Department or committee name"
+                      className="w-full px-3.5 py-2.5 bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl"
+                    />
+                  </div>
+
+                  <div className="md:col-span-6 space-y-1">
+                    <label className="font-semibold text-slate-600 dark:text-slate-300 block">
+                      Attendees (comma separated)
+                    </label>
+                    <input
+                      type="text"
+                      value={attendeesInput}
+                      onChange={(e) => setAttendeesInput(e.target.value)}
+                      placeholder="Member 1, Member 2, Member 3..."
+                      className="w-full px-3.5 py-2.5 bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl"
+                    />
+                  </div>
+
+                  <div className="md:col-span-6 space-y-1">
+                    <label className="font-semibold text-slate-600 dark:text-slate-300 block">
+                      Meeting Agenda / Objective
+                    </label>
+                    <input
+                      type="text"
+                      value={agenda}
+                      onChange={(e) => setAgenda(e.target.value)}
+                      placeholder="Main purpose and topics to cover in this meeting..."
+                      className="w-full px-3.5 py-2.5 bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF5] dark:border-slate-700 rounded-xl"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
-          {/* Meeting Points Composer (Convertible to Tasks & Follow-ups) */}
+          {/* 2. Discussion Points, Action Items & Follow-ups */}
           <div className="bg-white dark:bg-slate-900 border border-[#ECEEF5] dark:border-slate-800 rounded-2xl p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-bold text-[#1A1D2B] dark:text-white">
-                  Discussion Points, Action Items &amp; Follow-ups ({points.length})
-                </h2>
-                <p className="text-[11.5px] text-slate-500">
-                  Add meeting points below — you can send any point straight to Tasks or Follow-ups with one click.
-                </p>
+              <div className="flex items-center gap-2">
+                <span className="w-6 h-6 rounded-lg bg-[#EEEBFF] dark:bg-indigo-950 text-[#6C47FF] dark:text-indigo-300 text-xs font-bold inline-flex items-center justify-center">
+                  2
+                </span>
+                <div>
+                  <h2 className="text-sm font-bold text-[#1A1D2B] dark:text-white">
+                    Discussion Points, Action Items &amp; Follow-ups ({points.length})
+                  </h2>
+                  <p className="text-[11.5px] text-slate-500">
+                    Add meeting points below — you can send any point straight to Tasks or Follow-ups with one click.
+                  </p>
+                </div>
               </div>
               {points.length > 0 && title.trim() && (
                 <button
@@ -1322,11 +1395,16 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
             )}
           </div>
 
-          {/* Closing Summary & Signatories */}
+          {/* 3. Closing Notes & Signatories */}
           <div className="bg-white dark:bg-slate-900 border border-[#ECEEF5] dark:border-slate-800 rounded-2xl p-6 space-y-4 text-xs">
-            <h2 className="text-sm font-bold text-[#1A1D2B] dark:text-white">
-              Closing Notes &amp; Signatories
-            </h2>
+            <div className="flex items-center gap-2">
+              <span className="w-6 h-6 rounded-lg bg-[#EEEBFF] dark:bg-indigo-950 text-[#6C47FF] dark:text-indigo-300 text-xs font-bold inline-flex items-center justify-center">
+                3
+              </span>
+              <h2 className="text-sm font-bold text-[#1A1D2B] dark:text-white">
+                Closing Notes &amp; Signatories
+              </h2>
+            </div>
 
             <div className="space-y-1">
               <label className="font-semibold text-slate-600 dark:text-slate-300 block">
@@ -1603,10 +1681,22 @@ export const MeetingNotesView: React.FC<MeetingNotesViewProps> = ({
                     </div>
                   )}
 
-                  {/* Points Table or Executive Brief Layout */}
+                  {/* 1. Meeting Notes */}
+                  {activeReportMeeting.notes && (
+                    <div className="text-xs space-y-1">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">
+                        Meeting Notes
+                      </h3>
+                      <p className="text-slate-700 leading-relaxed whitespace-pre-wrap">
+                        {activeReportMeeting.notes}
+                      </p>
+                    </div>
+                  )}
+
+                  {/* 2. Discussion Points, Action Items & Follow-ups */}
                   <div className="space-y-2">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">
-                      Discussion Points, Decisions &amp; Action Plan
+                      Discussion Points, Action Items &amp; Follow-ups
                     </h3>
 
                     {momTemplate.layoutPreset === 'EXECUTIVE_BRIEF' ? (

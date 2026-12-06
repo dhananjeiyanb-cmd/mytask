@@ -216,6 +216,7 @@ export function renderCustomMomTemplate(
     '{{DEPARTMENT}}': escapeHtml(meeting.department || '—'),
     '{{ATTENDEES}}': escapeHtml((meeting.attendees || []).join(', ') || '—'),
     '{{AGENDA}}': escapeHtml(meeting.agenda || '—'),
+    '{{NOTES}}': escapeHtml(meeting.notes || '—'),
     '{{SUMMARY}}': escapeHtml(meeting.summary || '—'),
     '{{POINTS_TABLE}}': buildPointsTableHtml(meeting),
     '{{ACTION_ITEMS}}': actionItemsList ? `<ol style="margin: 4px 0 8px 18px;">${actionItemsList}</ol>` : '<span>None</span>',
@@ -279,10 +280,11 @@ export function generateStandaloneMomWordHtml(
         </tr>
       </table>
       ${config.showAttendeeList ? `<p style="font-size: 12px; margin: 0 0 10px;"><strong>Attendees:</strong> ${escapeHtml((meeting.attendees || []).join(', ') || '—')}</p>` : ''}
-      ${meeting.agenda ? `<p style="font-size: 12px; margin: 0 0 14px;"><strong>Agenda:</strong> ${escapeHtml(meeting.agenda)}</p>` : ''}
-      <h3 style="font-size: 13px; margin: 14px 0 8px;">Discussion Points, Decisions & Action Items</h3>
+      ${meeting.agenda ? `<p style="font-size: 12px; margin: 0 0 12px;"><strong>Agenda:</strong> ${escapeHtml(meeting.agenda)}</p>` : ''}
+      ${meeting.notes ? `<div style="font-size: 12px; margin: 0 0 14px;"><strong>Meeting Notes:</strong><div style="white-space: pre-wrap; margin-top: 4px;">${escapeHtml(meeting.notes)}</div></div>` : ''}
+      <h3 style="font-size: 13px; margin: 14px 0 8px;">Discussion Points, Action Items &amp; Follow-ups</h3>
       ${buildPointsTableHtml(meeting)}
-      ${config.showSummarySection && meeting.summary ? `<p style="font-size: 12px; margin: 14px 0 0;"><strong>Summary / Closing Notes:</strong> ${escapeHtml(meeting.summary)}</p>` : ''}
+      ${config.showSummarySection && meeting.summary ? `<p style="font-size: 12px; margin: 14px 0 0;"><strong>Closing Notes / Summary:</strong> ${escapeHtml(meeting.summary)}</p>` : ''}
       ${config.showSignatories ? `
       <table style="width: 100%; margin-top: 38px; font-size: 12px;">
         <tr>

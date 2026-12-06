@@ -158,8 +158,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'ownerId', 'refNumber', 'title', 'date', 'startTime', 'endTime',
-          'venue', 'chairperson', 'department', 'attendees', 'agenda', 'summary',
-          'points', 'nextMeetingDate', 'preparedBy', 'approvedBy',
+          'venue', 'chairperson', 'department', 'attendees', 'agenda', 'notes',
+          'summary', 'points', 'nextMeetingDate', 'preparedBy', 'approvedBy',
           'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
@@ -177,6 +177,7 @@ service cloud.firestore {
         data.attendees is list && data.attendees.size() <= 200 &&
         (data.attendees.size() == 0 || (data.attendees[0] is string && data.attendees[0].size() <= 200)) &&
         data.agenda is string && data.agenda.size() <= 10000 &&
+        isOptionalString(data, 'notes', 50000) &&
         data.summary is string && data.summary.size() <= 20000 &&
         data.points is list && data.points.size() <= 300 &&
         (data.points.size() == 0 || data.points[0] is map) &&
@@ -333,8 +334,8 @@ service cloud.firestore {
           // Action 2: Edit full meeting note details
           incoming().diff(existing()).affectedKeys().hasOnly([
             'refNumber', 'title', 'date', 'startTime', 'endTime', 'venue',
-            'chairperson', 'department', 'attendees', 'agenda', 'summary',
-            'points', 'nextMeetingDate', 'preparedBy', 'approvedBy',
+            'chairperson', 'department', 'attendees', 'agenda', 'notes',
+            'summary', 'points', 'nextMeetingDate', 'preparedBy', 'approvedBy',
             'createdAtIso', 'updatedAtIso', 'updatedAt'
           ])
         );

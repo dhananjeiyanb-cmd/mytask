@@ -130,6 +130,7 @@ export interface MeetingNote {
   department: string;
   attendees: string[];
   agenda: string;
+  notes?: string;
   summary: string;
   points: MeetingPoint[];
   nextMeetingDate?: string;

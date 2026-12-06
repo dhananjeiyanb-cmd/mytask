@@ -273,6 +273,11 @@
           "type": "string",
           "maxLength": 10000
         },
+        "notes": {
+          "type": "string",
+          "maxLength": 50000,
+          "description": "Free-form meeting notes recorded before structured discussion points."
+        },
         "summary": {
           "type": "string",
           "maxLength": 20000
