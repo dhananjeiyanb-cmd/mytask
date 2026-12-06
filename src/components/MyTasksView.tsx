@@ -13,29 +13,40 @@ import {
   User,
   Calendar
 } from 'lucide-react';
-import { Task, TaskFilterOptions, MainCategory, Priority, TaskStatus } from '../types';
-import { filterTasks, getTodayFormatted, sortTasksByPriorityAndDate } from '../utils/taskUtils';
+import {
+  Task,
+  TaskFilterOptions,
+  MainCategory,
+  Priority,
+  TaskStatus,
+  CustomCategoryItem
+} from '../types';
+import {
+  filterTasks,
+  getTodayFormatted,
+  sortTasksByPriorityAndDate,
+  getAllCategories,
+  getCategoryLabel
+} from '../utils/taskUtils';
 import { formatMinutesToReadable } from './DailyWorkingView';
 
 interface MyTasksViewProps {
   tasks?: Task[];
   onSelectTask: (task: Task) => void;
   onUpdateStatus: (taskId: string, newStatus: TaskStatus) => void;
+  onUpdateCategory?: (taskId: string, newCategory: MainCategory) => void;
+  customCategories?: CustomCategoryItem[];
+  onAddCustomCategory?: (label: string) => Promise<CustomCategoryItem> | CustomCategoryItem;
   onQuickAdd: () => void;
   initialFilter?: string;
 }
 
 type SortKey = 'PRIORITY_DATE' | 'DUE_DATE' | 'NEWEST' | 'TITLE';
 
-const CATEGORY_LABELS: Record<MainCategory, string> = {
-  TOP_PRIORITY: 'Top Priority',
-  DEPARTMENT_WORK: 'Department Work',
-  FOLLOW_UPS: 'Follow-ups',
-  INSTITUTIONAL_WORK: 'Institutional Work',
-  INNOVATION_HUB: 'Innovation Hub',
-  PERSONAL_WORK: 'Personal Work',
-  HOME_WORKS: 'Home Works'
-};
+type AddCategoryTarget =
+  | null
+  | { mode: 'FILTER' }
+  | { mode: 'TASK'; taskId: string; taskTitle: string };
 
 function getPriorityStyle(priority: Priority): { label: string; className: string } {
   switch (priority) {
@@ -75,6 +86,9 @@ export const MyTasksView: React.FC<MyTasksViewProps> = ({
   tasks = [],
   onSelectTask,
   onUpdateStatus,
+  onUpdateCategory,
+  customCategories = [],
+  onAddCustomCategory,
   onQuickAdd,
   initialFilter
 }) => {
@@ -88,6 +102,34 @@ export const MyTasksView: React.FC<MyTasksViewProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [sortBy, setSortBy] = useState<SortKey>('PRIORITY_DATE');
   const [expandedTaskIds, setExpandedTaskIds] = useState<Record<string, boolean>>({});
+  const [addCategoryTarget, setAddCategoryTarget] = useState<AddCategoryTarget>(null);
+  const [newCategoryName, setNewCategoryName] = useState<string>('');
+  const [isSavingCategory, setIsSavingCategory] = useState<boolean>(false);
+
+  const allCategories = useMemo(
+    () => getAllCategories(customCategories),
+    [customCategories]
+  );
+
+  const handleConfirmAddCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newCategoryName.trim();
+    if (!trimmed || !onAddCustomCategory || isSavingCategory) return;
+
+    setIsSavingCategory(true);
+    try {
+      const created = await onAddCustomCategory(trimmed);
+      if (addCategoryTarget?.mode === 'TASK' && onUpdateCategory) {
+        onUpdateCategory(addCategoryTarget.taskId, created.id as MainCategory);
+      } else if (addCategoryTarget?.mode === 'FILTER') {
+        setCategoryFilter(created.id);
+      }
+      setNewCategoryName('');
+      setAddCategoryTarget(null);
+    } finally {
+      setIsSavingCategory(false);
+    }
+  };
 
   useEffect(() => {
     setActiveTab(initialFilter || 'ALL');
@@ -273,18 +315,26 @@ export const MyTasksView: React.FC<MyTasksViewProps> = ({
           {/* Category */}
           <select
             value={categoryFilter}
-            onChange={e => setCategoryFilter(e.target.value)}
+            onChange={e => {
+              if (e.target.value === '__ADD_NEW__') {
+                setAddCategoryTarget({ mode: 'FILTER' });
+                setNewCategoryName('');
+                return;
+              }
+              setCategoryFilter(e.target.value);
+            }}
             aria-label="Filter by category"
             className="px-3 py-2 text-xs font-medium bg-white dark:bg-slate-900 border border-[#E3E6F0] dark:border-slate-800 rounded-lg text-slate-700 dark:text-slate-200 focus:outline-hidden focus:ring-2 focus:ring-[#6C47FF]/40 cursor-pointer"
           >
             <option value="ALL">All Categories</option>
-            <option value="TOP_PRIORITY">Top Priority</option>
-            <option value="DEPARTMENT_WORK">Department Work</option>
-            <option value="FOLLOW_UPS">Follow-ups</option>
-            <option value="INSTITUTIONAL_WORK">Institutional Work</option>
-            <option value="INNOVATION_HUB">Innovation Hub</option>
-            <option value="PERSONAL_WORK">Personal Work</option>
-            <option value="HOME_WORKS">Home Works</option>
+            {allCategories.map(cat => (
+              <option key={cat.id} value={cat.id}>
+                {cat.label}
+              </option>
+            ))}
+            {onAddCustomCategory && (
+              <option value="__ADD_NEW__">+ Add New Category...</option>
+            )}
           </select>
 
           {/* Priority */}
@@ -348,6 +398,54 @@ export const MyTasksView: React.FC<MyTasksViewProps> = ({
           {sortedTasks.length === 1 ? '' : 's'}
         </div>
       </div>
+
+      {/* Inline Add New Category Bar (triggered from filter or any row Category dropdown) */}
+      {addCategoryTarget && onAddCustomCategory && (
+        <form
+          onSubmit={handleConfirmAddCategory}
+          className="flex flex-col sm:flex-row sm:items-center gap-2.5 px-4 py-3 bg-[#F8F7FF] dark:bg-indigo-950/30 border border-[#D9D1FF] dark:border-indigo-900/70 rounded-xl"
+        >
+          <div className="text-xs font-semibold text-[#1A1D2B] dark:text-indigo-200 shrink-0">
+            {addCategoryTarget.mode === 'TASK'
+              ? `New category for "${addCategoryTarget.taskTitle.slice(0, 32)}${addCategoryTarget.taskTitle.length > 32 ? '…' : ''}"`
+              : 'Add new category to dropdown'}
+          </div>
+          <input
+            type="text"
+            autoFocus
+            value={newCategoryName}
+            onChange={e => setNewCategoryName(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Escape') {
+                setAddCategoryTarget(null);
+                setNewCategoryName('');
+              }
+            }}
+            placeholder="e.g. Research Grants, NAAC Audit, Lab Work..."
+            maxLength={60}
+            className="flex-1 min-w-[200px] px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-[#D9DDF0] dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-[#6C47FF]/40"
+          />
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="submit"
+              disabled={!newCategoryName.trim() || isSavingCategory}
+              className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-[#6C47FF] hover:bg-[#5B38EE] disabled:opacity-50 text-white transition-colors cursor-pointer"
+            >
+              {isSavingCategory ? 'Saving...' : 'Save to Database'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAddCategoryTarget(null);
+                setNewCategoryName('');
+              }}
+              className="px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* Row-Based Task Table */}
       <div className="bg-white dark:bg-slate-900 border border-[#ECEEF5] dark:border-slate-800 rounded-xl overflow-hidden">
@@ -518,13 +616,48 @@ export const MyTasksView: React.FC<MyTasksViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Col 6–7: Category & Subcategory */}
+                    {/* Col 6–7: Inline Category Dropdown & Subcategory */}
                     <div className="md:col-span-2 pl-8 md:pl-0 text-xs min-w-0">
-                      <div className="font-medium text-slate-700 dark:text-slate-200 truncate">
-                        {CATEGORY_LABELS[task.category] || task.category.replace(/_/g, ' ')}
-                      </div>
+                      {onUpdateCategory ? (
+                        <select
+                          value={task.category}
+                          onClick={e => e.stopPropagation()}
+                          onChange={e => {
+                            if (e.target.value === '__ADD_NEW__') {
+                              setAddCategoryTarget({
+                                mode: 'TASK',
+                                taskId: task.id,
+                                taskTitle: task.title
+                              });
+                              setNewCategoryName('');
+                              return;
+                            }
+                            onUpdateCategory(task.id, e.target.value as MainCategory);
+                          }}
+                          aria-label={`Change category for ${task.title}`}
+                          className="w-full max-w-[175px] px-2 py-1 text-[11.5px] font-medium bg-white dark:bg-slate-900 border border-[#E3E6F0] dark:border-slate-700/80 hover:border-[#6C47FF]/60 rounded-lg text-slate-700 dark:text-slate-200 focus:outline-hidden focus:ring-2 focus:ring-[#6C47FF]/40 cursor-pointer truncate transition-colors"
+                        >
+                          {allCategories.map(cat => (
+                            <option key={cat.id} value={cat.id}>
+                              {cat.label}
+                            </option>
+                          ))}
+                          {!allCategories.some(c => c.id === task.category) && task.category && (
+                            <option value={task.category}>
+                              {getCategoryLabel(task.category, customCategories)}
+                            </option>
+                          )}
+                          {onAddCustomCategory && (
+                            <option value="__ADD_NEW__">+ Add New Category...</option>
+                          )}
+                        </select>
+                      ) : (
+                        <div className="font-medium text-slate-700 dark:text-slate-200 truncate">
+                          {getCategoryLabel(task.category, customCategories)}
+                        </div>
+                      )}
                       {task.subcategory && (
-                        <div className="text-[11px] text-slate-400 dark:text-slate-500 truncate mt-0.5">
+                        <div className="text-[11px] text-slate-400 dark:text-slate-500 truncate mt-1 pl-0.5">
                           {task.subcategory}
                         </div>
                       )}

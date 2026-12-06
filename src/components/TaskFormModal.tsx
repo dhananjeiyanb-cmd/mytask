@@ -31,9 +31,17 @@ import {
   Priority, 
   TaskStatus, 
   RecurrencePattern,
-  InnovationLevel
+  InnovationLevel,
+  CustomCategoryItem
 } from '../types';
-import { getTodayFormatted, getTomorrowFormatted, getDateOffsetFormatted, generateTaskId } from '../utils/taskUtils';
+import {
+  getTodayFormatted,
+  getTomorrowFormatted,
+  getDateOffsetFormatted,
+  generateTaskId,
+  getAllCategories,
+  getCategoryLabel
+} from '../utils/taskUtils';
 import { autoFixTaskToGoogleWorkspace, getCurrentGoogleAccount } from '../lib/googleSync';
 import { googleSignInForWorkspace } from '../lib/googleTasks';
 import { setCachedGoogleToken } from '../lib/googleAuthHelper';
@@ -50,7 +58,16 @@ interface TaskFormModalProps {
   categoryPreset?: MainCategory;
   presetCategory?: MainCategory;
   defaultDueDate?: string;
+  customCategories?: CustomCategoryItem[];
+  onAddCustomCategory?: (label: string) => Promise<CustomCategoryItem> | CustomCategoryItem;
 }
+
+const DEFAULT_CUSTOM_SUBCATEGORIES: SubCategory[] = [
+  'General',
+  'Academic',
+  'Reports',
+  'Documentation'
+];
 
 export const TaskFormModal: React.FC<TaskFormModalProps> = ({
   isOpen,
@@ -63,17 +80,20 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
   tasks = [],
   categoryPreset,
   presetCategory,
-  defaultDueDate
+  defaultDueDate,
+  customCategories = [],
+  onAddCustomCategory
 }) => {
   if (!isOpen) return null;
 
   const currentTask = editingTask || existingTask || null;
   const currentPreset = categoryPreset || presetCategory;
   const allTasksList = (existingTasksList && existingTasksList.length > 0) ? existingTasksList : tasks;
+  const allCategories = getAllCategories(customCategories);
 
   const today = getTodayFormatted();
 
-  const categorySubcategoriesMap: Record<MainCategory, SubCategory[]> = {
+  const categorySubcategoriesMap: Record<string, SubCategory[]> = {
     TOP_PRIORITY: ['CIAT / Internal Assessment', 'Examination', 'Accreditation', 'Faculty Follow-up', 'Reports'],
     DEPARTMENT_WORK: [
       'Academic', 'Lesson Plan', 'Syllabus Completion', 'Attendance', 
@@ -114,6 +134,9 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<MainCategory>(presetCategory || 'DEPARTMENT_WORK');
   const [subcategory, setSubcategory] = useState<SubCategory>('Academic');
+  const [isAddingCategory, setIsAddingCategory] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [isSavingCategory, setIsSavingCategory] = useState(false);
   const [priority, setPriority] = useState<Priority>('MEDIUM');
   const [status, setStatus] = useState<TaskStatus>('PENDING');
   const [assignedTo, setAssignedTo] = useState('');
@@ -484,14 +507,38 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
     }
   }, [currentTask, isOpen, currentPreset, defaultDueDate, allTasksList]);
 
-  const handleCategoryChange = (newCat: MainCategory) => {
-    setCategory(newCat);
-    const subList = categorySubcategoriesMap[newCat];
-    if (subList && subList.length > 0) {
+  const handleCategoryChange = (newCat: string) => {
+    if (newCat === '__ADD_NEW__') {
+      setIsAddingCategory(true);
+      setNewCategoryName('');
+      return;
+    }
+    const typedCat = newCat as MainCategory;
+    setCategory(typedCat);
+    const subList = categorySubcategoriesMap[typedCat] || DEFAULT_CUSTOM_SUBCATEGORIES;
+    if (subList.length > 0) {
       setSubcategory(subList[0]);
     }
-    if (newCat === 'TOP_PRIORITY') setPriority('CRITICAL');
-    if (newCat === 'FOLLOW_UPS') setFollowUpRequired(true);
+    if (typedCat === 'TOP_PRIORITY') setPriority('CRITICAL');
+    if (typedCat === 'FOLLOW_UPS') setFollowUpRequired(true);
+  };
+
+  const handleSaveNewCategory = async () => {
+    const trimmed = newCategoryName.trim();
+    if (!trimmed || !onAddCustomCategory || isSavingCategory) return;
+    setIsSavingCategory(true);
+    try {
+      const created = await onAddCustomCategory(trimmed);
+      setCategory(created.id as MainCategory);
+      const subList = categorySubcategoriesMap[created.id] || DEFAULT_CUSTOM_SUBCATEGORIES;
+      if (subList.length > 0) {
+        setSubcategory(subList[0]);
+      }
+      setNewCategoryName('');
+      setIsAddingCategory(false);
+    } finally {
+      setIsSavingCategory(false);
+    }
   };
 
   const handleAddNote = () => {
@@ -814,21 +861,39 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
           {/* Category, Subcategory, Status, Recurrence */}
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 bg-slate-50/50 dark:bg-slate-800/30 p-4 rounded-xl border border-slate-200/80 dark:border-slate-800">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Main Category
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Main Category
+                </label>
+                {onAddCustomCategory && !isAddingCategory && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsAddingCategory(true);
+                      setNewCategoryName('');
+                    }}
+                    className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                  >
+                    + New
+                  </button>
+                )}
+              </div>
               <select
                 value={category}
-                onChange={(e) => handleCategoryChange(e.target.value as MainCategory)}
+                onChange={(e) => handleCategoryChange(e.target.value)}
                 className="w-full px-2.5 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg font-medium"
               >
-                <option value="TOP_PRIORITY">🔥 TOP PRIORITY</option>
-                <option value="DEPARTMENT_WORK">🏫 DEPARTMENT WORK</option>
-                <option value="FOLLOW_UPS">📞 FOLLOW-UPS</option>
-                <option value="INSTITUTIONAL_WORK">🏢 INSTITUTIONAL WORK</option>
-                <option value="INNOVATION_HUB">💻 INNOVATION HUB</option>
-                <option value="PERSONAL_WORK">👤 PERSONAL WORK</option>
-                <option value="HOME_WORKS">🏠 HOME WORKS</option>
+                {allCategories.map(cat => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.label}
+                  </option>
+                ))}
+                {!allCategories.some(c => c.id === category) && category && (
+                  <option value={category}>{getCategoryLabel(category, customCategories)}</option>
+                )}
+                {onAddCustomCategory && (
+                  <option value="__ADD_NEW__">+ Add New Category...</option>
+                )}
               </select>
             </div>
 
@@ -841,7 +906,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                 onChange={(e) => setSubcategory(e.target.value as SubCategory)}
                 className="w-full px-2.5 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg font-medium"
               >
-                {categorySubcategoriesMap[category]?.map((sub) => (
+                {(categorySubcategoriesMap[category] || DEFAULT_CUSTOM_SUBCATEGORIES).map((sub) => (
                   <option key={sub} value={sub}>{sub}</option>
                 ))}
               </select>
@@ -882,6 +947,53 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                 <option value="YEARLY">Yearly</option>
               </select>
             </div>
+
+            {isAddingCategory && onAddCustomCategory && (
+              <div className="sm:col-span-2 md:col-span-4 pt-3 mt-1 border-t border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row sm:items-center gap-2.5">
+                <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-300 shrink-0">
+                  New Category Name:
+                </span>
+                <input
+                  type="text"
+                  autoFocus
+                  value={newCategoryName}
+                  onChange={(e) => setNewCategoryName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleSaveNewCategory();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setIsAddingCategory(false);
+                      setNewCategoryName('');
+                    }
+                  }}
+                  placeholder="e.g. Research Grants, NAAC Audit, Lab Maintenance..."
+                  maxLength={60}
+                  className="flex-1 px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 rounded-lg text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
+                />
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={!newCategoryName.trim() || isSavingCategory}
+                    onClick={() => void handleSaveNewCategory()}
+                    className="px-3.5 py-1.5 text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg transition-colors cursor-pointer"
+                  >
+                    {isSavingCategory ? 'Saving...' : 'Save to Database'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsAddingCategory(false);
+                      setNewCategoryName('');
+                    }}
+                    className="px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Dates & Time Estimation */}

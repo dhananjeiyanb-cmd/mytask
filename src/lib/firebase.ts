@@ -35,6 +35,7 @@ import {
   MeetingNote,
   MomTemplateConfig,
   AssigneeContact,
+  CustomCategoryItem,
   MainCategory,
   Priority,
   TaskStatus,
@@ -189,6 +190,7 @@ export interface AppPrefsRecord {
     startTimeHHMM: string;
   } | null;
   assigneeDirectory?: AssigneeContact[];
+  customCategories?: CustomCategoryItem[];
   updatedAt?: string;
 }
 
@@ -236,12 +238,24 @@ const sanitizeObjectMap = (obj: unknown): Record<string, unknown> | undefined =>
   return Object.fromEntries(entries.slice(0, 30));
 };
 
+const sanitizeCategoryId = (rawCategory: unknown): MainCategory => {
+  if (typeof rawCategory !== 'string') return 'DEPARTMENT_WORK';
+  const cleaned = rawCategory
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 80);
+  if (cleaned.length >= 1 && /^[A-Z0-9_-]+$/.test(cleaned)) {
+    return cleaned as MainCategory;
+  }
+  return 'DEPARTMENT_WORK';
+};
+
 const buildTaskPayload = (task: Task, ownerId: string, forUpdate: boolean): Record<string, unknown> => {
   const safeId = sanitizeId(task.id, 'TASK');
   const title = clampStr(task.title, 500).trim() || 'Untitled Task';
-  const category: MainCategory = VALID_CATEGORIES.has(task.category)
-    ? task.category
-    : 'DEPARTMENT_WORK';
+  const category: MainCategory = sanitizeCategoryId(task.category);
   const priority: Priority = VALID_PRIORITIES.has(task.priority) ? task.priority : 'MEDIUM';
   const status: TaskStatus = VALID_STATUSES.has(task.status) ? task.status : 'NEW';
 
@@ -485,11 +499,24 @@ const buildAppPrefsPayload = (
         .map((c) => stripUndefinedDeep(c))
     : [];
 
+  const safeCustomCategories = Array.isArray(prefs.customCategories)
+    ? prefs.customCategories
+        .filter((c) => c && typeof c === 'object' && typeof c.id === 'string' && typeof c.label === 'string')
+        .slice(0, 100)
+        .map((c) => ({
+          id: sanitizeCategoryId(c.id),
+          label: clampStr(c.label, 80).trim() || c.id
+        }))
+    : undefined;
+
   const payload: Record<string, unknown> = {
     isDarkMode: Boolean(prefs.isDarkMode),
     activeTimer: safeTimer,
     assigneeDirectory: safeAssignees
   };
+  if (safeCustomCategories) {
+    payload.customCategories = safeCustomCategories;
+  }
 
   if (!forUpdate) {
     payload.ownerId = ownerId;

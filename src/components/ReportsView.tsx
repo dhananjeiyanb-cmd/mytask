@@ -41,8 +41,8 @@ import {
   AreaChart,
   Area
 } from 'recharts';
-import { Task, TaskStatus, Priority, MainCategory } from '../types';
-import { calculateDashboardStats, getTodayFormatted } from '../utils/taskUtils';
+import { Task, TaskStatus, Priority, MainCategory, CustomCategoryItem } from '../types';
+import { calculateDashboardStats, getTodayFormatted, getAllCategories } from '../utils/taskUtils';
 import { CategoryProductivityProgress } from './CategoryProductivityProgress';
 
 interface ReportsViewProps {
@@ -50,6 +50,7 @@ interface ReportsViewProps {
   onSelectTask?: (task: Task) => void;
   onUpdateStatus?: (taskId: string, newStatus: TaskStatus) => void;
   onQuickAdd?: () => void;
+  customCategories?: CustomCategoryItem[];
 }
 
 type ReportSubTab = 'DONE_TASKS' | 'ANALYTICS_CHARTS' | 'CATEGORY_KPIS';
@@ -60,8 +61,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   tasks = [], 
   onSelectTask,
   onUpdateStatus,
-  onQuickAdd 
+  onQuickAdd,
+  customCategories = []
 }) => {
+  const allCategories = useMemo(() => getAllCategories(customCategories), [customCategories]);
   const safeTasks = tasks || [];
   const stats = calculateDashboardStats(safeTasks);
 
@@ -612,13 +615,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   className="px-2.5 py-1 bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200 text-xs font-semibold"
                 >
                   <option value="ALL">All Categories</option>
-                  <option value="TOP_PRIORITY">Top Priority</option>
-                  <option value="DEPARTMENT_WORK">Department Work</option>
-                  <option value="FOLLOW_UPS">Follow-ups</option>
-                  <option value="INSTITUTIONAL_WORK">Institutional Work</option>
-                  <option value="INNOVATION_HUB">Innovation Hub</option>
-                  <option value="PERSONAL_WORK">Personal Work</option>
-                  <option value="HOME_WORKS">Home Works</option>
+                  {allCategories.map(cat => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.label}
+                    </option>
+                  ))}
                 </select>
 
                 <select

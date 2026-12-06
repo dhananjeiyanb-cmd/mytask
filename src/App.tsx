@@ -11,14 +11,18 @@ import {
   MeetingNote,
   MeetingPoint,
   MomTemplateConfig,
-  AssigneeContact
+  AssigneeContact,
+  CustomCategoryItem
 } from './types';
 import { isLegacyDummyTask } from './data/initialTasks';
 import { 
   syncTaskStatusesWithDates, 
   generateNotifications, 
   getTodayFormatted,
-  generateTaskId
+  generateTaskId,
+  createCategorySlug,
+  getAllCategories,
+  getCategoryLabel
 } from './utils/taskUtils';
 import { DEFAULT_MOM_TEMPLATE } from './utils/momUtils';
 import {
@@ -83,6 +87,7 @@ const ACTIVE_TIMER_KEY = 'exec_portal_active_timer_v1';
 const MEETINGS_STORAGE_KEY = 'exec_portal_meetings_v1';
 const MOM_TEMPLATE_STORAGE_KEY = 'exec_portal_mom_template_v1';
 const ASSIGNEES_STORAGE_KEY = 'exec_portal_assignees_v1';
+const CUSTOM_CATEGORIES_STORAGE_KEY = 'exec_portal_custom_categories_v1';
 const PENDING_SYNC_KEY = 'exec_portal_pending_sync_v1';
 
 interface PendingSyncQueue {
@@ -177,9 +182,21 @@ export default function App() {
     return [];
   });
 
+  const [customCategories, setCustomCategories] = useState<CustomCategoryItem[]>(() => {
+    try {
+      const cached = localStorage.getItem(CUSTOM_CATEGORIES_STORAGE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+
   const meetingsRef = useRef<MeetingNote[]>(meetings);
   const momTemplateRef = useRef<MomTemplateConfig>(momTemplate);
   const assigneeDirectoryRef = useRef<AssigneeContact[]>(assigneeDirectory);
+  const customCategoriesRef = useRef<CustomCategoryItem[]>(customCategories);
   const isFlushingPendingRef = useRef<boolean>(false);
 
   useEffect(() => {
@@ -196,6 +213,13 @@ export default function App() {
       localStorage.setItem(ASSIGNEES_STORAGE_KEY, JSON.stringify(assigneeDirectory));
     } catch {}
   }, [assigneeDirectory]);
+
+  useEffect(() => {
+    customCategoriesRef.current = customCategories;
+    try {
+      localStorage.setItem(CUSTOM_CATEGORIES_STORAGE_KEY, JSON.stringify(customCategories));
+    } catch {}
+  }, [customCategories]);
 
   // Offline / transient-failure retry queue so NO edit is ever lost
   const readPendingQueue = (): PendingSyncQueue => {
@@ -260,7 +284,8 @@ export default function App() {
           appPrefs: {
             isDarkMode,
             activeTimer,
-            assigneeDirectory: assigneeDirectoryRef.current
+            assigneeDirectory: assigneeDirectoryRef.current,
+            customCategories: customCategoriesRef.current
           }
         }).catch(err => console.warn('Background AWS MySQL initial mirror failed:', err));
       }
@@ -522,6 +547,7 @@ export default function App() {
     const localMeetingsSnapshot = [...meetingsRef.current];
     const localTemplateSnapshot = { ...momTemplateRef.current };
     const localAssigneesSnapshot = [...assigneeDirectoryRef.current];
+    const localCustomCategoriesSnapshot = [...customCategoriesRef.current];
 
     // 1. Upsert user profile & auto-save any existing local data into Firebase once per sign-in
     const syncLocalDataToFirebaseOnce = async () => {
@@ -648,12 +674,16 @@ export default function App() {
             if (Array.isArray(fetchedPrefs.assigneeDirectory)) {
               setAssigneeDirectory(fetchedPrefs.assigneeDirectory);
             }
+            if (Array.isArray(fetchedPrefs.customCategories)) {
+              setCustomCategories(fetchedPrefs.customCategories);
+            }
           } else if (!prefsInitialized) {
             prefsInitialized = true;
             void saveAppPrefsToDb({
               isDarkMode,
               activeTimer,
-              assigneeDirectory: localAssigneesSnapshot
+              assigneeDirectory: localAssigneesSnapshot,
+              customCategories: localCustomCategoriesSnapshot
             }).catch(() => {});
           }
         },
@@ -956,6 +986,41 @@ export default function App() {
     }
   };
 
+  const handleUpdateCategory = async (taskId: string, newCategory: MainCategory) => {
+    const existing = tasks.find(t => t.id === taskId);
+    if (!existing || existing.category === newCategory) return;
+
+    const oldLabel = getCategoryLabel(existing.category, customCategoriesRef.current);
+    const newLabel = getCategoryLabel(newCategory, customCategoriesRef.current);
+
+    const updated: Task = {
+      ...existing,
+      category: newCategory,
+      activityLogs: [
+        {
+          id: `act_${Date.now()}`,
+          action: 'Updated',
+          description: `Category updated from ${oldLabel} to ${newLabel}.`,
+          timestamp: new Date().toLocaleString()
+        },
+        ...(existing.activityLogs || [])
+      ]
+    };
+
+    setTasks(prev => prev.map(t => t.id === taskId ? updated : t));
+    if (selectedTask && selectedTask.id === taskId) {
+      setSelectedTask(updated);
+    }
+
+    try {
+      await persistTaskAuto(updated);
+      showToast(`Category updated to "${newLabel}" and saved to database.`, 'success');
+    } catch (err: any) {
+      console.error('Error updating task category in database:', err);
+      showToast('Category updated locally — will retry database sync automatically.', 'info');
+    }
+  };
+
   const handleAddNote = async (taskId: string, note: string) => {
     const existing = tasks.find(t => t.id === taskId);
     if (!existing) return;
@@ -1093,14 +1158,14 @@ export default function App() {
       const taskCount = tasks.length > 0 ? await batchSaveTasksToDb(tasks) : 0;
       const meetingCount = meetings.length > 0 ? await batchSaveMeetingsToDb(meetings) : 0;
       await saveMomTemplateToDb(momTemplate);
-      await saveAppPrefsToDb({ isDarkMode, activeTimer, assigneeDirectory });
+      await saveAppPrefsToDb({ isDarkMode, activeTimer, assigneeDirectory, customCategories });
 
       if (isMysqlConnectedRef.current) {
         await syncAllToMysqlApi({
           tasks,
           meetings,
           momTemplate,
-          appPrefs: { isDarkMode, activeTimer, assigneeDirectory }
+          appPrefs: { isDarkMode, activeTimer, assigneeDirectory, customCategories }
         }).catch(err => console.warn('AWS MySQL full sync failed:', err));
       }
 
@@ -1228,7 +1293,8 @@ export default function App() {
     void persistAppPrefsAuto({
       isDarkMode: nextDark,
       activeTimer,
-      assigneeDirectory: assigneeDirectoryRef.current
+      assigneeDirectory: assigneeDirectoryRef.current,
+      customCategories: customCategoriesRef.current
     });
   };
 
@@ -1247,7 +1313,8 @@ export default function App() {
     void persistAppPrefsAuto({
       isDarkMode,
       activeTimer: nextTimer,
-      assigneeDirectory: assigneeDirectoryRef.current
+      assigneeDirectory: assigneeDirectoryRef.current,
+      customCategories: customCategoriesRef.current
     });
 
     // Automatically move NEW/PENDING task to IN_PROGRESS when work begins
@@ -1274,7 +1341,8 @@ export default function App() {
     void persistAppPrefsAuto({
       isDarkMode,
       activeTimer: null,
-      assigneeDirectory: assigneeDirectoryRef.current
+      assigneeDirectory: assigneeDirectoryRef.current,
+      customCategories: customCategoriesRef.current
     });
 
     await handleAddWorkSession(
@@ -1295,7 +1363,8 @@ export default function App() {
     void persistAppPrefsAuto({
       isDarkMode,
       activeTimer: null,
-      assigneeDirectory: assigneeDirectoryRef.current
+      assigneeDirectory: assigneeDirectoryRef.current,
+      customCategories: customCategoriesRef.current
     });
     showToast('Active timer discarded.', 'info');
   };
@@ -1700,7 +1769,8 @@ export default function App() {
     await persistAppPrefsAuto({
       isDarkMode,
       activeTimer,
-      assigneeDirectory: nextList
+      assigneeDirectory: nextList,
+      customCategories: customCategoriesRef.current
     });
     showToast(`Saved "${created.name}" (${created.email}) to email dropdown!`, 'success');
     return created;
@@ -1713,9 +1783,42 @@ export default function App() {
     await persistAppPrefsAuto({
       isDarkMode,
       activeTimer,
-      assigneeDirectory: nextList
+      assigneeDirectory: nextList,
+      customCategories: customCategoriesRef.current
     });
     showToast('Removed email from dropdown directory.', 'info');
+  };
+
+  // Custom Category handlers (auto-saved to Firestore + AWS MySQL + localStorage)
+  const handleAddCustomCategory = async (rawLabel: string): Promise<CustomCategoryItem> => {
+    const cleanLabel = rawLabel.trim().slice(0, 60);
+    const id = createCategorySlug(cleanLabel);
+
+    const allExisting = getAllCategories(customCategoriesRef.current);
+    const duplicate = allExisting.find(
+      c => c.id === id || c.label.toLowerCase() === cleanLabel.toLowerCase()
+    );
+    if (duplicate) {
+      showToast(`Category "${duplicate.label}" already exists.`, 'info');
+      return { id: duplicate.id, label: duplicate.label };
+    }
+
+    const created: CustomCategoryItem = {
+      id,
+      label: cleanLabel || id.replace(/_/g, ' ')
+    };
+    const nextList = [...customCategoriesRef.current, created];
+    customCategoriesRef.current = nextList;
+    setCustomCategories(nextList);
+
+    await persistAppPrefsAuto({
+      isDarkMode,
+      activeTimer,
+      assigneeDirectory: assigneeDirectoryRef.current,
+      customCategories: nextList
+    });
+    showToast(`Added category "${created.label}" and saved to database!`, 'success');
+    return created;
   };
 
   // Assign a Meeting Note point directly to another person's Google Calendar & persist all links to DB
@@ -1863,6 +1966,7 @@ export default function App() {
             onDeleteWorkSession={handleDeleteWorkSession}
             onSelectTask={handleSelectTask}
             onShowToast={showToast}
+            customCategories={customCategories}
           />
         );
 
@@ -1927,6 +2031,7 @@ export default function App() {
             onUpdateStatus={handleUpdateStatus}
             onQuickAddForDate={(dateStr) => handleQuickAdd(undefined, dateStr)}
             onOpenGoogleCalendarModal={() => setIsGoogleCalendarOpen(true)}
+            customCategories={customCategories}
           />
         );
 
@@ -1947,6 +2052,7 @@ export default function App() {
             onSelectTask={handleSelectTask}
             onUpdateStatus={handleUpdateStatus}
             onQuickAdd={() => handleQuickAdd()}
+            customCategories={customCategories}
           />
         );
 
@@ -1956,6 +2062,9 @@ export default function App() {
             tasks={tasks}
             onSelectTask={handleSelectTask}
             onUpdateStatus={handleUpdateStatus}
+            onUpdateCategory={handleUpdateCategory}
+            customCategories={customCategories}
+            onAddCustomCategory={handleAddCustomCategory}
             onQuickAdd={() => handleQuickAdd('TOP_PRIORITY')}
             initialFilter="CRITICAL"
           />
@@ -1967,6 +2076,9 @@ export default function App() {
             tasks={tasks.filter(t => t.category === 'INSTITUTIONAL_WORK')}
             onSelectTask={handleSelectTask}
             onUpdateStatus={handleUpdateStatus}
+            onUpdateCategory={handleUpdateCategory}
+            customCategories={customCategories}
+            onAddCustomCategory={handleAddCustomCategory}
             onQuickAdd={() => handleQuickAdd('INSTITUTIONAL_WORK')}
           />
         );
@@ -1977,6 +2089,9 @@ export default function App() {
             tasks={tasks.filter(t => t.category === 'PERSONAL_WORK')}
             onSelectTask={handleSelectTask}
             onUpdateStatus={handleUpdateStatus}
+            onUpdateCategory={handleUpdateCategory}
+            customCategories={customCategories}
+            onAddCustomCategory={handleAddCustomCategory}
             onQuickAdd={() => handleQuickAdd('PERSONAL_WORK')}
           />
         );
@@ -1987,6 +2102,9 @@ export default function App() {
             tasks={tasks.filter(t => t.category === 'HOME_WORKS')}
             onSelectTask={handleSelectTask}
             onUpdateStatus={handleUpdateStatus}
+            onUpdateCategory={handleUpdateCategory}
+            customCategories={customCategories}
+            onAddCustomCategory={handleAddCustomCategory}
             onQuickAdd={() => handleQuickAdd('HOME_WORKS')}
           />
         );
@@ -1998,6 +2116,9 @@ export default function App() {
             tasks={tasks}
             onSelectTask={handleSelectTask}
             onUpdateStatus={handleUpdateStatus}
+            onUpdateCategory={handleUpdateCategory}
+            customCategories={customCategories}
+            onAddCustomCategory={handleAddCustomCategory}
             onQuickAdd={() => handleQuickAdd()}
           />
         );
@@ -2141,6 +2262,8 @@ export default function App() {
         tasks={tasks}
         categoryPreset={formCategoryPreset}
         defaultDueDate={formDueDatePreset}
+        customCategories={customCategories}
+        onAddCustomCategory={handleAddCustomCategory}
       />
 
       {/* Task Detail View Modal */}
@@ -2240,6 +2363,9 @@ export default function App() {
             }
             if (Array.isArray(workspace.appPrefs.assigneeDirectory)) {
               setAssigneeDirectory(workspace.appPrefs.assigneeDirectory);
+            }
+            if (Array.isArray(workspace.appPrefs.customCategories)) {
+              setCustomCategories(workspace.appPrefs.customCategories);
             }
             await saveAppPrefsToDb(workspace.appPrefs).catch(() => {});
           }

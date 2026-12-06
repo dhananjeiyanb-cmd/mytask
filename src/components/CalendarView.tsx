@@ -16,8 +16,8 @@ import {
   CheckSquare,
   ArrowRight
 } from 'lucide-react';
-import { Task, TaskStatus, MainCategory } from '../types';
-import { getTodayFormatted, getPriorityBadgeStyle, getPriorityCardStyle } from '../utils/taskUtils';
+import { Task, TaskStatus, MainCategory, CustomCategoryItem } from '../types';
+import { getTodayFormatted, getPriorityBadgeStyle, getPriorityCardStyle, getAllCategories } from '../utils/taskUtils';
 
 interface CalendarViewProps {
   tasks?: Task[];
@@ -25,6 +25,7 @@ interface CalendarViewProps {
   onUpdateStatus?: (taskId: string, newStatus: TaskStatus) => void;
   onQuickAddForDate?: (dateStr: string) => void;
   onOpenGoogleCalendarModal?: () => void;
+  customCategories?: CustomCategoryItem[];
 }
 
 export const CalendarView: React.FC<CalendarViewProps> = ({
@@ -32,8 +33,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   onSelectTask,
   onUpdateStatus,
   onQuickAddForDate,
-  onOpenGoogleCalendarModal
+  onOpenGoogleCalendarModal,
+  customCategories = []
 }) => {
+  const allCategories = getAllCategories(customCategories);
   const todayStr = getTodayFormatted();
   const safeTasks = tasks || [];
 
@@ -258,13 +261,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             className="px-3 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-700 dark:text-slate-200 font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
           >
             <option value="ALL">All Categories</option>
-            <option value="DEPARTMENT_WORK">Department Work</option>
-            <option value="TOP_PRIORITY">Top Priority</option>
-            <option value="FOLLOW_UPS">Follow-ups</option>
-            <option value="INNOVATION_HUB">Innovation Hub</option>
-            <option value="INSTITUTIONAL_WORK">Institutional</option>
-            <option value="PERSONAL_WORK">Personal</option>
-            <option value="HOME_WORKS">Home</option>
+            {allCategories.map(cat => (
+              <option key={cat.id} value={cat.id}>
+                {cat.label}
+              </option>
+            ))}
           </select>
         </div>
 

@@ -1,4 +1,49 @@
-import { Task, TaskStatus, Priority, MainCategory, TaskFilterOptions, NotificationItem } from '../types';
+import { Task, TaskStatus, Priority, MainCategory, TaskFilterOptions, NotificationItem, CustomCategoryItem } from '../types';
+
+export const DEFAULT_CATEGORIES: CustomCategoryItem[] = [
+  { id: 'TOP_PRIORITY', label: 'Top Priority' },
+  { id: 'DEPARTMENT_WORK', label: 'Department Work' },
+  { id: 'FOLLOW_UPS', label: 'Follow-ups' },
+  { id: 'INSTITUTIONAL_WORK', label: 'Institutional Work' },
+  { id: 'INNOVATION_HUB', label: 'Innovation Hub' },
+  { id: 'PERSONAL_WORK', label: 'Personal Work' },
+  { id: 'HOME_WORKS', label: 'Home Works' }
+];
+
+export const createCategorySlug = (rawLabel: string): string => {
+  const cleaned = String(rawLabel || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 80);
+  return cleaned || `CUSTOM_${Date.now()}`;
+};
+
+export const getAllCategories = (customCategories: CustomCategoryItem[] = []): CustomCategoryItem[] => {
+  const seen = new Set<string>(DEFAULT_CATEGORIES.map(c => c.id));
+  const merged = [...DEFAULT_CATEGORIES];
+  (customCategories || []).forEach(c => {
+    if (!c || !c.id || !c.label) return;
+    if (!seen.has(c.id)) {
+      seen.add(c.id);
+      merged.push(c);
+    }
+  });
+  return merged;
+};
+
+export const getCategoryLabel = (
+  categoryId: string,
+  customCategories: CustomCategoryItem[] = []
+): string => {
+  const all = getAllCategories(customCategories);
+  const found = all.find(c => c.id === categoryId);
+  if (found) return found.label;
+  return String(categoryId || 'General')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, ch => ch.toUpperCase());
+};
 
 export const getTodayFormatted = (): string => {
   const d = new Date();

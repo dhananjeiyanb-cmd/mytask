@@ -17,8 +17,8 @@ import {
   CheckCircle2,
   X
 } from 'lucide-react';
-import { Task, WorkSession, MainCategory } from '../types';
-import { getTodayFormatted, getDateOffsetFormatted } from '../utils/taskUtils';
+import { Task, WorkSession, MainCategory, CustomCategoryItem } from '../types';
+import { getTodayFormatted, getDateOffsetFormatted, getAllCategories } from '../utils/taskUtils';
 
 export interface ActiveTimerState {
   taskId: string;
@@ -40,6 +40,7 @@ interface DailyWorkingViewProps {
   onDeleteWorkSession: (taskId: string, sessionId: string) => void;
   onSelectTask: (task: Task) => void;
   onShowToast?: (message: string, type: 'success' | 'info' | 'error') => void;
+  customCategories?: CustomCategoryItem[];
 }
 
 export function formatMinutesToReadable(totalMinutes: number): string {
@@ -96,8 +97,10 @@ export const DailyWorkingView: React.FC<DailyWorkingViewProps> = ({
   onUpdateWorkSession,
   onDeleteWorkSession,
   onSelectTask,
-  onShowToast
+  onShowToast,
+  customCategories = []
 }) => {
+  const allCategories = useMemo(() => getAllCategories(customCategories), [customCategories]);
   const [activeSubTab, setActiveSubTab] = useState<'LOG' | 'TASK_REPORT' | 'PENDING_REMARKS'>('LOG');
   const [entryMode, setEntryMode] = useState<'TIMER' | 'MANUAL'>('TIMER');
 
@@ -699,15 +702,13 @@ export const DailyWorkingView: React.FC<DailyWorkingViewProps> = ({
                         <select
                           value={newTaskCategory}
                           onChange={(e) => setNewTaskCategory(e.target.value as MainCategory)}
-                          className="w-32 px-2 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl"
+                          className="w-36 px-2 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl"
                         >
-                          <option value="DEPARTMENT_WORK">Dept Work</option>
-                          <option value="TOP_PRIORITY">Priority</option>
-                          <option value="FOLLOW_UPS">Follow-ups</option>
-                          <option value="INSTITUTIONAL_WORK">Institutional</option>
-                          <option value="INNOVATION_HUB">Innovation</option>
-                          <option value="PERSONAL_WORK">Personal</option>
-                          <option value="HOME_WORKS">Home</option>
+                          {allCategories.map(cat => (
+                            <option key={cat.id} value={cat.id}>
+                              {cat.label}
+                            </option>
+                          ))}
                         </select>
                       </div>
                     ) : (

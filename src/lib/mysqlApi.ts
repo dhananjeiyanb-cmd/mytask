@@ -1,4 +1,4 @@
-import { Task, MeetingNote, MomTemplateConfig, AssigneeContact } from '../types';
+import { Task, MeetingNote, MomTemplateConfig, AssigneeContact, CustomCategoryItem } from '../types';
 
 export interface MysqlStatusResponse {
   connected: boolean;
@@ -18,6 +18,7 @@ export interface MysqlFullWorkspaceData {
     isDarkMode?: boolean;
     activeTimer?: { taskId: string; startedAtIso: string; startTimeHHMM: string } | null;
     assigneeDirectory?: AssigneeContact[];
+    customCategories?: CustomCategoryItem[];
     updatedAt?: string;
   } | null;
 }

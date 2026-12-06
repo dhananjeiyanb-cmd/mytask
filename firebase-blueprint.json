@@ -72,16 +72,10 @@
         },
         "category": {
           "type": "string",
-          "enum": [
-            "TOP_PRIORITY",
-            "DEPARTMENT_WORK",
-            "FOLLOW_UPS",
-            "INSTITUTIONAL_WORK",
-            "INNOVATION_HUB",
-            "PERSONAL_WORK",
-            "HOME_WORKS"
-          ],
-          "description": "Primary task category."
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[A-Z0-9_\\-]+$",
+          "description": "Primary task category ID (built-in or user-created custom category)."
         },
         "subcategory": {
           "type": "string",
@@ -461,6 +455,10 @@
         "assigneeDirectory": {
           "type": "array",
           "description": "Bounded list of saved colleague email IDs for Meeting Notes Google Calendar dropdown (max 500)."
+        },
+        "customCategories": {
+          "type": "array",
+          "description": "Bounded list of user-created custom task categories persisted across sessions (max 100)."
         },
         "createdAt": {
           "type": "string",

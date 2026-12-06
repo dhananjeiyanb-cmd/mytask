@@ -2,7 +2,7 @@ export type Priority = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
 
 export type TaskStatus = 'NEW' | 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'ON_HOLD' | 'OVERDUE' | 'CANCELLED';
 
-export type MainCategory = 
+export type BuiltinMainCategory =
   | 'TOP_PRIORITY'
   | 'DEPARTMENT_WORK'
   | 'FOLLOW_UPS'
@@ -10,6 +10,13 @@ export type MainCategory =
   | 'INNOVATION_HUB'
   | 'PERSONAL_WORK'
   | 'HOME_WORKS';
+
+export type MainCategory = BuiltinMainCategory | (string & {});
+
+export interface CustomCategoryItem {
+  id: string;
+  label: string;
+}
 
 export type SubCategory =
   | 'Academic'

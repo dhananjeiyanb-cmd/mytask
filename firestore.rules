@@ -114,10 +114,7 @@ service cloud.firestore {
         data.ownerId == request.auth.uid &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 500 &&
         data.description is string && data.description.size() <= 20000 &&
-        data.category in [
-          'TOP_PRIORITY', 'DEPARTMENT_WORK', 'FOLLOW_UPS',
-          'INSTITUTIONAL_WORK', 'INNOVATION_HUB', 'PERSONAL_WORK', 'HOME_WORKS'
-        ] &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 80 && data.category.matches('^[A-Z0-9_\\-]+$') &&
         data.subcategory is string && data.subcategory.size() <= 100 &&
         data.priority in ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] &&
         data.status in ['NEW', 'PENDING', 'IN_PROGRESS', 'COMPLETED', 'ON_HOLD', 'OVERDUE', 'CANCELLED'] &&
@@ -233,7 +230,7 @@ service cloud.firestore {
 
     function isValidAppPrefs(data, userId) {
       return data.keys().hasAll(['ownerId', 'isDarkMode', 'assigneeDirectory', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['ownerId', 'isDarkMode', 'activeTimer', 'assigneeDirectory', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'isDarkMode', 'activeTimer', 'assigneeDirectory', 'customCategories', 'createdAt', 'updatedAt']) &&
         isValidId(data.ownerId) &&
         data.ownerId == userId &&
         data.ownerId == request.auth.uid &&
@@ -241,6 +238,7 @@ service cloud.firestore {
         (!('activeTimer' in data) || isValidActiveTimer(data.activeTimer)) &&
         data.assigneeDirectory is list && data.assigneeDirectory.size() <= 500 &&
         (data.assigneeDirectory.size() == 0 || data.assigneeDirectory[0] is map) &&
+        isOptionalMapList(data, 'customCategories', 100) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -389,9 +387,11 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['activeTimer', 'updatedAt']) ||
           // Action 3: Assignee Email Directory update
           incoming().diff(existing()).affectedKeys().hasOnly(['assigneeDirectory', 'updatedAt']) ||
-          // Action 4: Combined preferences update
+          // Action 4: Custom Categories update
+          incoming().diff(existing()).affectedKeys().hasOnly(['customCategories', 'updatedAt']) ||
+          // Action 5: Combined preferences update
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'isDarkMode', 'activeTimer', 'assigneeDirectory', 'updatedAt'
+            'isDarkMode', 'activeTimer', 'assigneeDirectory', 'customCategories', 'updatedAt'
           ])
         );
       allow delete: if isValidId(userId) && isOwner(userId);
