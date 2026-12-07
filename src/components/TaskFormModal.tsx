@@ -90,8 +90,6 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
   personalSubTabs = [],
   defaultPersonalSubTabId
 }) => {
-  if (!isOpen) return null;
-
   const currentTask = editingTask || existingTask || null;
   const currentPreset = categoryPreset || presetCategory;
   const allTasksList = (existingTasksList && existingTasksList.length > 0) ? existingTasksList : tasks;
@@ -400,6 +398,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
   };
 
   useEffect(() => {
+    if (!isOpen) return;
     if (currentTask) {
       setTaskId(currentTask.id);
       setTitle(currentTask.title);
@@ -690,6 +689,8 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
     setIsSyncingWorkspace(false);
     onClose();
   };
+
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">

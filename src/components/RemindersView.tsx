@@ -122,6 +122,7 @@ const QUICK_BILL_PRESETS: Array<{
 
 const RECURRENCE_SELECT_OPTIONS: Array<{ value: ReminderRecurrence; label: string }> = [
   { value: 'MONTHLY', label: 'Monthly (Every Month)' },
+  { value: 'BI_WEEKLY', label: 'Every 2 Weeks (Fortnightly)' },
   { value: 'BI_MONTHLY', label: 'Bi-Monthly (Every 2 Months)' },
   { value: 'QUARTERLY', label: 'Quarterly (Every 3 Months)' },
   { value: 'HALF_YEARLY', label: 'Half-Yearly (Every 6 Months)' },

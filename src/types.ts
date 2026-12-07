@@ -290,6 +290,7 @@ export type ReminderRecurrence =
   | 'NONE'
   | 'DAILY'
   | 'WEEKLY'
+  | 'BI_WEEKLY'
   | 'MONTHLY'
   | 'BI_MONTHLY'
   | 'QUARTERLY'

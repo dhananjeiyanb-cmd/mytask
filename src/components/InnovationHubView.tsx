@@ -13,21 +13,38 @@ import {
   Globe,
   MapPin
 } from 'lucide-react';
-import { Task, InnovationLevel, TaskStatus } from '../types';
+import { Task, InnovationLevel, TaskStatus, ReminderItem } from '../types';
 import { TaskCard } from './TaskCard';
+import { BrandEquityReminderHub } from './BrandEquityReminderHub';
 
 interface InnovationHubViewProps {
   tasks?: Task[];
+  reminders?: ReminderItem[];
   onSelectTask: (task: Task) => void;
   onUpdateStatus: (taskId: string, newStatus: TaskStatus) => void;
   onQuickAdd: (categoryPreset?: string) => void;
+  onSaveReminder?: (
+    reminder: ReminderItem,
+    options?: { syncToGoogleCalendar?: boolean; googleToken?: string }
+  ) => Promise<void>;
+  onDeleteReminder?: (reminderId: string) => Promise<void>;
+  onSyncReminderToGoogleCalendar?: (
+    reminder: ReminderItem,
+    googleToken?: string
+  ) => Promise<boolean>;
+  onShowToast?: (message: string, type: 'success' | 'info' | 'error') => void;
 }
 
 export const InnovationHubView: React.FC<InnovationHubViewProps> = ({
   tasks = [],
+  reminders = [],
   onSelectTask,
   onUpdateStatus,
-  onQuickAdd
+  onQuickAdd,
+  onSaveReminder,
+  onDeleteReminder,
+  onSyncReminderToGoogleCalendar,
+  onShowToast
 }) => {
   const safeTasks = tasks || [];
   const innovationTasks = safeTasks.filter(t => t && (t.category === 'INNOVATION_HUB' || t.innovation));
@@ -117,6 +134,17 @@ export const InnovationHubView: React.FC<InnovationHubViewProps> = ({
           <p className="text-[10px] text-teal-700 dark:text-teal-400 font-medium">Dispatched to students</p>
         </div>
       </div>
+
+      {/* Brand Equity Coordinator Reminder Composer & Recurring Schedule */}
+      {onSaveReminder && onDeleteReminder && onSyncReminderToGoogleCalendar && onShowToast && (
+        <BrandEquityReminderHub
+          reminders={reminders}
+          onSaveReminder={onSaveReminder}
+          onDeleteReminder={onDeleteReminder}
+          onSyncReminderToGoogleCalendar={onSyncReminderToGoogleCalendar}
+          onShowToast={onShowToast}
+        />
+      )}
 
       {/* Achievement Tracker Table (Section 11) */}
       <section className="bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-5 sm:p-6 shadow-xs">

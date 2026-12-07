@@ -1690,6 +1690,7 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
                     <option value="NONE">One-time</option>
                     <option value="DAILY">Daily</option>
                     <option value="WEEKLY">Weekly</option>
+                    <option value="BI_WEEKLY">Every 2 Weeks (Fortnightly)</option>
                     <option value="MONTHLY">Monthly</option>
                     <option value="BI_MONTHLY">Bi-Monthly (Every 2 Months)</option>
                     <option value="QUARTERLY">Quarterly (Every 3 Months)</option>

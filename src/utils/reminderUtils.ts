@@ -4,6 +4,7 @@ export const REMINDER_RECURRENCE_LABELS: Record<ReminderRecurrence, string> = {
   NONE: 'One-time',
   DAILY: 'Daily',
   WEEKLY: 'Weekly',
+  BI_WEEKLY: 'Every 2 Weeks (Fortnightly)',
   MONTHLY: 'Monthly',
   BI_MONTHLY: 'Bi-Monthly (Every 2 Months)',
   QUARTERLY: 'Quarterly (Every 3 Months)',
@@ -15,6 +16,7 @@ export const REMINDER_RECURRENCE_SHORT_LABELS: Record<ReminderRecurrence, string
   NONE: 'One-time',
   DAILY: 'Daily',
   WEEKLY: 'Weekly',
+  BI_WEEKLY: 'Every 2 Weeks',
   MONTHLY: 'Monthly',
   BI_MONTHLY: 'Bi-Monthly',
   QUARTERLY: 'Quarterly',
@@ -28,6 +30,8 @@ export const getReminderGoogleCalendarRRule = (recurrence: ReminderRecurrence): 
       return 'RRULE:FREQ=DAILY';
     case 'WEEKLY':
       return 'RRULE:FREQ=WEEKLY';
+    case 'BI_WEEKLY':
+      return 'RRULE:FREQ=WEEKLY;INTERVAL=2';
     case 'MONTHLY':
       return 'RRULE:FREQ=MONTHLY';
     case 'BI_MONTHLY':
@@ -258,6 +262,9 @@ export const doesReminderOccurOnDate = (
   if (recurrence === 'WEEKLY') {
     return dayDiff % 7 === 0;
   }
+  if (recurrence === 'BI_WEEKLY') {
+    return dayDiff % 14 === 0;
+  }
 
   return reminder.date === targetDateStr;
 };
@@ -340,12 +347,13 @@ export const getReminderOccurrenceInfo = (
       };
     }
 
-    if (reminder.recurrence === 'WEEKLY') {
+    if (reminder.recurrence === 'WEEKLY' || reminder.recurrence === 'BI_WEEKLY') {
+      const cycleDays = reminder.recurrence === 'BI_WEEKLY' ? 14 : 7;
       let nextDate = startDate;
       if (startDate < todayStr) {
         const elapsed = diffDaysUTC(startDate, todayStr);
-        const rem = elapsed % 7;
-        nextDate = rem === 0 ? todayStr : addDaysYMD(todayStr, 7 - rem);
+        const rem = elapsed % cycleDays;
+        nextDate = rem === 0 ? todayStr : addDaysYMD(todayStr, cycleDays - rem);
       }
       const daysUntil = diffDaysUTC(todayStr, nextDate);
       return {
@@ -735,6 +743,9 @@ const inferRecurrence = (
   if (v.includes('quarter') || v.includes('3 month')) return 'QUARTERLY';
   if (v.includes('half') || v.includes('semi') || v.includes('6 month')) return 'HALF_YEARLY';
   if (v.includes('year') || v.includes('annual')) return 'YEARLY';
+  if (v.includes('bi-week') || v.includes('biweek') || v.includes('bi week') || v.includes('2 week') || v.includes('two week') || v.includes('15 day') || v.includes('fortnight')) {
+    return 'BI_WEEKLY';
+  }
   if (v.includes('month')) return 'MONTHLY';
   if (v.includes('week')) return 'WEEKLY';
   if (v.includes('day') || v.includes('daily')) return 'DAILY';

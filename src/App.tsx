@@ -3582,9 +3582,14 @@ export default function App() {
         return (
           <InnovationHubView
             tasks={tasks}
+            reminders={reminders}
             onSelectTask={handleSelectTask}
             onUpdateStatus={handleUpdateStatus}
             onQuickAdd={handleQuickAdd}
+            onSaveReminder={handleSaveReminder}
+            onDeleteReminder={handleDeleteReminder}
+            onSyncReminderToGoogleCalendar={handleSyncReminderToGoogleCalendar}
+            onShowToast={showToast}
           />
         );
 

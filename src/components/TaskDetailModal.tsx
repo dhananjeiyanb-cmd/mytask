@@ -73,12 +73,10 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   onAddAttachment,
   onDeleteAttachment
 }) => {
-  if (!isOpen || !task) return null;
-
   const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'DOCUMENTS' | 'TIMELINE' | 'CONTACT' | 'NOTES'>('OVERVIEW');
   const [newNoteInput, setNewNoteInput] = useState('');
   const [followUpLogInput, setFollowUpLogInput] = useState('');
-  const [nextFollowUpInput, setNextFollowUpInput] = useState(task.contact?.nextFollowUpDate || getTodayFormatted());
+  const [nextFollowUpInput, setNextFollowUpInput] = useState(task?.contact?.nextFollowUpDate || getTodayFormatted());
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   
   // Document attachments state
@@ -86,6 +84,8 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   const [previewFile, setPreviewFile] = useState<Attachment | null>(null);
   const [notificationMsg, setNotificationMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  if (!isOpen || !task) return null;
 
   const attachmentsList = task.attachments || [];
 

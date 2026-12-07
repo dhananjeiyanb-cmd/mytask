@@ -281,7 +281,7 @@ service cloud.firestore {
         isOptionalString(data, 'endDate', 32) &&
         isOptionalString(data, 'time', 16) &&
         isOptionalBool(data, 'allDay') &&
-        data.recurrence in ['YEARLY', 'NONE', 'DAILY', 'WEEKLY', 'MONTHLY', 'BI_MONTHLY', 'QUARTERLY', 'HALF_YEARLY'] &&
+        data.recurrence in ['YEARLY', 'NONE', 'DAILY', 'WEEKLY', 'BI_WEEKLY', 'MONTHLY', 'BI_MONTHLY', 'QUARTERLY', 'HALF_YEARLY'] &&
         isOptionalNumber(data, 'popupMinutesBefore') &&
         isOptionalBool(data, 'sendEmailReminder') &&
         isOptionalString(data, 'phone', 64) &&

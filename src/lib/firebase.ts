@@ -221,6 +221,7 @@ const VALID_REMINDER_RECURRENCES = new Set<ReminderRecurrence>([
   'NONE',
   'DAILY',
   'WEEKLY',
+  'BI_WEEKLY',
   'MONTHLY',
   'BI_MONTHLY',
   'QUARTERLY',

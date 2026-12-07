@@ -547,7 +547,7 @@
         },
         "recurrence": {
           "type": "string",
-          "enum": ["YEARLY", "NONE", "DAILY", "WEEKLY", "MONTHLY", "BI_MONTHLY", "QUARTERLY", "HALF_YEARLY"]
+          "enum": ["YEARLY", "NONE", "DAILY", "WEEKLY", "BI_WEEKLY", "MONTHLY", "BI_MONTHLY", "QUARTERLY", "HALF_YEARLY"]
         },
         "popupMinutesBefore": {
           "type": "number"

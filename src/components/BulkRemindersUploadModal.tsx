@@ -609,6 +609,7 @@ export const BulkRemindersUploadModal: React.FC<BulkRemindersUploadModalProps> =
                             <option value="QUARTERLY">Quarterly</option>
                             <option value="HALF_YEARLY">Half-Yearly</option>
                             <option value="YEARLY">Yearly</option>
+                            <option value="BI_WEEKLY">Every 2 Weeks</option>
                             <option value="WEEKLY">Weekly</option>
                             <option value="DAILY">Daily</option>
                             <option value="NONE">One-time</option>
