@@ -5,7 +5,7 @@ import {
   WhatsAppDeliveryLog
 } from '../types';
 import { getCurrentUserIdToken } from '../lib/firebase';
-import { getReminderOccurrenceInfo } from './reminderUtils';
+import { formatReminderFullDate, getReminderOccurrenceInfo } from './reminderUtils';
 
 export const DEFAULT_WHATSAPP_BIRTHDAY_TEMPLATES: WhatsAppBirthdayTemplate[] = [
   {
@@ -167,6 +167,48 @@ export const renderBirthdayMessageForReminder = (
   });
 };
 
+export const renderWhatsAppMessageForReminder = (
+  reminder: ReminderItem,
+  config: WhatsAppBirthdayConfig = DEFAULT_WHATSAPP_BIRTHDAY_CONFIG
+): string => {
+  if (reminder.type === 'BIRTHDAY') {
+    return renderBirthdayMessageForReminder(reminder, config);
+  }
+
+  const info = getReminderOccurrenceInfo(reminder);
+  const formattedDate = formatReminderFullDate(info.nextDate || reminder.date);
+  const sender = (config.senderName || '').trim();
+
+  if (reminder.type === 'SPECIAL_DAY') {
+    const title = reminder.title.trim();
+    const isAnniversary =
+      /anniversary/i.test(title) || /anniversary/i.test(reminder.relation || '');
+    const greeting = isAnniversary
+      ? `Happy ${title}! Wishing you continued joy, love, and wonderful memories ahead.`
+      : `Warm wishes on ${title}! Wishing you a joyful and memorable day.`;
+    const extra = reminder.notes?.trim() ? `\n${reminder.notes.trim()}` : '';
+    return `${greeting}${extra}${sender ? `\n— ${sender}` : ''}`.trim();
+  }
+
+  if (reminder.type === 'BILL') {
+    const parts: string[] = [`Bill Reminder: ${reminder.title}`];
+    if (reminder.amount) parts.push(`Amount: ${reminder.amount}`);
+    parts.push(`Due: ${formattedDate}`);
+    if (reminder.consumerNumber) parts.push(`A/C / ID: ${reminder.consumerNumber}`);
+    if (reminder.notes?.trim()) parts.push(`Note: ${reminder.notes.trim()}`);
+    return parts.join('\n');
+  }
+
+  const parts: string[] = [`Reminder: ${reminder.title}`];
+  const schedule = reminder.allDay
+    ? formattedDate
+    : `${formattedDate} at ${reminder.time || '09:00'}`;
+  parts.push(`Date: ${schedule}`);
+  if (reminder.notes?.trim()) parts.push(reminder.notes.trim());
+  if (sender) parts.push(`— ${sender}`);
+  return parts.join('\n');
+};
+
 export const buildWhatsAppDirectUrl = (
   rawNumber: string,
   message: string,
@@ -175,6 +217,23 @@ export const buildWhatsAppDirectUrl = (
   const digits = normalizeWhatsAppDigits(rawNumber, defaultCountryCode);
   if (!digits) return null;
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+};
+
+/**
+ * Builds a 1-tap WhatsApp deep link that works directly on mobile phones (opens the WhatsApp app)
+ * and desktop browsers. If a recipient number is saved, it opens that person's chat directly
+ * with the message pre-filled; otherwise it opens WhatsApp's contact picker with the message ready.
+ */
+export const buildWhatsAppShareUrl = (
+  rawNumber: string | undefined | null,
+  message: string,
+  defaultCountryCode = '91'
+): string => {
+  const digits = normalizeWhatsAppDigits(rawNumber, defaultCountryCode);
+  if (digits) {
+    return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+  }
+  return `https://wa.me/?text=${encodeURIComponent(message)}`;
 };
 
 // ============================================================================

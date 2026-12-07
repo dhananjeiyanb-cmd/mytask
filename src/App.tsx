@@ -3679,6 +3679,8 @@ export default function App() {
             onToggleCompleteReminder={handleToggleCompleteReminder}
             onAssignReminderSubTab={handleAssignReminderPersonalSubTab}
             onSyncReminderToGoogleCalendar={handleSyncReminderToGoogleCalendar}
+            whatsappConfig={whatsappBirthdayConfig}
+            onRecordWhatsAppWish={handleRecordWhatsAppWish}
             onShowToast={showToast}
           />
         );

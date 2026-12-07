@@ -41,11 +41,12 @@ import {
 } from '../utils/reminderUtils';
 import {
   WhatsAppServerStatus,
-  buildWhatsAppDirectUrl,
+  buildWhatsAppShareUrl,
   formatWhatsAppDisplay,
   getEffectiveWhatsAppNumber,
   renderBirthdayMessage,
   renderBirthdayMessageForReminder,
+  renderWhatsAppMessageForReminder,
   sendWhatsAppBirthdayNowApi
 } from '../utils/whatsappBirthdayUtils';
 import {
@@ -380,8 +381,8 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
             : formRecurrence,
         popupMinutesBefore: formPopupMinutes,
         sendEmailReminder: formEmailReminder,
-        phone: formType === 'BIRTHDAY' ? formPhone.trim() || undefined : undefined,
-        whatsappNumber: formType === 'BIRTHDAY' ? formPhone.trim() || undefined : undefined,
+        phone: formPhone.trim() || undefined,
+        whatsappNumber: formPhone.trim() || undefined,
         whatsappAutoSend:
           formType === 'BIRTHDAY' && formPhone.trim() ? formWhatsappAutoSend : undefined,
         lastWhatsappSentYear: editingReminder?.lastWhatsappSentYear,
@@ -793,17 +794,13 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
             {stats.todayCelebrations.map(({ item, info }) => {
               const isBday = item.type === 'BIRTHDAY';
               const isBill = item.type === 'BILL';
-              const effectiveWa = isBday ? getEffectiveWhatsAppNumber(item) : '';
-              const renderedWish = isBday
-                ? renderBirthdayMessageForReminder(item, whatsappConfig)
-                : '';
-              const waUrl = effectiveWa
-                ? buildWhatsAppDirectUrl(
-                    effectiveWa,
-                    renderedWish,
-                    whatsappConfig.defaultCountryCode
-                  )
-                : '';
+              const effectiveWa = getEffectiveWhatsAppNumber(item);
+              const renderedMsg = renderWhatsAppMessageForReminder(item, whatsappConfig);
+              const waUrl = buildWhatsAppShareUrl(
+                effectiveWa,
+                renderedMsg,
+                whatsappConfig.defaultCountryCode
+              );
               const wishedThisYear = isBday && item.lastWhatsappSentYear === currentYear;
               const isSendingWa = Boolean(sendingWhatsappIds[item.id]);
 
@@ -870,20 +867,25 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                         {wishedThisYear ? 'Resend Auto-Wish' : 'Send Auto-Wish'}
                       </button>
                     )}
-                    {isBday && waUrl && (
-                      <a
-                        href={waUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() =>
-                          void onRecordWhatsAppWish(item, 'WA_ME_LINK', renderedWish, 'OPENED_WEB')
+                    <a
+                      href={waUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => {
+                        if (isBday) {
+                          void onRecordWhatsAppWish(item, 'WA_ME_LINK', renderedMsg, 'OPENED_WEB');
                         }
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-xs font-semibold transition-colors whitespace-nowrap"
-                      >
-                        <MessageCircle className="w-3.5 h-3.5" />
-                        Wish on WhatsApp
-                      </a>
-                    )}
+                      }}
+                      title={
+                        effectiveWa
+                          ? `Open WhatsApp chat with ${item.personName || item.title} (${formatWhatsAppDisplay(effectiveWa, whatsappConfig.defaultCountryCode)})`
+                          : 'Open WhatsApp with message pre-filled — pick contact on your phone to send'
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shadow-xs"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      {isBday ? 'Wish on WhatsApp' : 'WhatsApp'}
+                    </a>
                     {effectiveWa && (
                       <a
                         href={`tel:${effectiveWa}`}
@@ -1186,27 +1188,44 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
 
                     <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                       <span>{metaParts.join(' · ')}</span>
-                      {getEffectiveWhatsAppNumber(item) && (
-                        <>
-                          <span>·</span>
-                          <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
-                            <MessageCircle className="w-3 h-3" />
-                            {formatWhatsAppDisplay(
-                              getEffectiveWhatsAppNumber(item),
-                              whatsappConfig.defaultCountryCode
-                            )}
-                          </span>
-                          {isBirthday && item.lastWhatsappSentYear === currentYear ? (
-                            <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-                              · Wished {currentYear}
-                            </span>
-                          ) : isBirthday && item.whatsappAutoSend !== false && whatsappConfig.enabled ? (
-                            <span className="text-slate-400 dark:text-slate-500">
-                              · Auto-Wish On
-                            </span>
-                          ) : null}
-                        </>
-                      )}
+                      {getEffectiveWhatsAppNumber(item) && (() => {
+                        const rowWaNum = getEffectiveWhatsAppNumber(item);
+                        const rowWaMsg = renderWhatsAppMessageForReminder(item, whatsappConfig);
+                        const rowWaHref = buildWhatsAppShareUrl(
+                          rowWaNum,
+                          rowWaMsg,
+                          whatsappConfig.defaultCountryCode
+                        );
+                        return (
+                          <>
+                            <span>·</span>
+                            <a
+                              href={rowWaHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={() => {
+                                if (isBirthday) {
+                                  void onRecordWhatsAppWish(item, 'WA_ME_LINK', rowWaMsg, 'OPENED_WEB');
+                                }
+                              }}
+                              title="Tap to open WhatsApp chat directly on your phone"
+                              className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 hover:underline font-medium"
+                            >
+                              <MessageCircle className="w-3 h-3" />
+                              {formatWhatsAppDisplay(rowWaNum, whatsappConfig.defaultCountryCode)}
+                            </a>
+                            {isBirthday && item.lastWhatsappSentYear === currentYear ? (
+                              <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                                · Wished {currentYear}
+                              </span>
+                            ) : isBirthday && item.whatsappAutoSend !== false && whatsappConfig.enabled ? (
+                              <span className="text-slate-400 dark:text-slate-500">
+                                · Auto-Wish On
+                              </span>
+                            ) : null}
+                          </>
+                        );
+                      })()}
                       {item.email && (
                         <>
                           <span>·</span>
@@ -1253,27 +1272,24 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
 
                   {/* WhatsApp & Google Calendar Actions */}
                   <div className="flex items-center gap-1.5">
-                    {isBirthday && getEffectiveWhatsAppNumber(item) && (() => {
+                    {(() => {
                       const effectiveWa = getEffectiveWhatsAppNumber(item);
-                      const renderedWish = renderBirthdayMessageForReminder(
-                        item,
-                        whatsappConfig
-                      );
-                      const waUrl = buildWhatsAppDirectUrl(
+                      const renderedMsg = renderWhatsAppMessageForReminder(item, whatsappConfig);
+                      const waUrl = buildWhatsAppShareUrl(
                         effectiveWa,
-                        renderedWish,
+                        renderedMsg,
                         whatsappConfig.defaultCountryCode
                       );
                       const isSendingWa = Boolean(sendingWhatsappIds[item.id]);
                       return (
                         <>
-                          {whatsappServerStatus?.cloudApiConfigured && (
+                          {isBirthday && effectiveWa && whatsappServerStatus?.cloudApiConfigured && (
                             <button
                               type="button"
                               disabled={isSendingWa}
                               onClick={() => void handleSendWhatsAppWishNow(item)}
                               title="Send birthday wish automatically via WhatsApp Cloud API"
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[32px] rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
                             >
                               {isSendingWa ? (
                                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1283,26 +1299,34 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                               Send Wish
                             </button>
                           )}
-                          {waUrl && (
-                            <a
-                              href={waUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={() =>
+                          <a
+                            href={waUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => {
+                              if (isBirthday) {
                                 void onRecordWhatsAppWish(
                                   item,
                                   'WA_ME_LINK',
-                                  renderedWish,
+                                  renderedMsg,
                                   'OPENED_WEB'
-                                )
+                                );
                               }
-                              title={`Open WhatsApp chat pre-filled with template for ${item.personName || item.title}`}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-xs font-medium transition-colors whitespace-nowrap"
-                            >
-                              <MessageCircle className="w-3.5 h-3.5" />
-                              WhatsApp
-                            </a>
-                          )}
+                            }}
+                            title={
+                              effectiveWa
+                                ? `Open WhatsApp chat pre-filled for ${item.personName || item.title}`
+                                : 'Open WhatsApp with message pre-filled — pick contact on your phone to send'
+                            }
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[32px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                              effectiveWa || isBirthday
+                                ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
+                                : 'border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40'
+                            }`}
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            WhatsApp
+                          </a>
                         </>
                       );
                     })()}
@@ -2044,6 +2068,24 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                       </option>
                     ))}
                   </select>
+                </div>
+              )}
+
+              {formType !== 'BIRTHDAY' && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    <span className="inline-flex items-center gap-1">
+                      <MessageCircle className="w-3 h-3 text-emerald-600" />
+                      WhatsApp Number (Optional — for 1-tap send on phone)
+                    </span>
+                  </label>
+                  <input
+                    type="tel"
+                    value={formPhone}
+                    onChange={(e) => setFormPhone(e.target.value)}
+                    placeholder="+91 98765 43210 (leave blank to pick contact in WhatsApp)"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 tabular-nums"
+                  />
                 </div>
               )}
 

@@ -28,7 +28,8 @@ import {
   ReminderItem,
   ReminderRecurrence,
   ReminderType,
-  PersonalSubTab
+  PersonalSubTab,
+  WhatsAppBirthdayConfig
 } from '../types';
 import {
   getLocalTodayDateStr,
@@ -38,6 +39,13 @@ import {
   formatReminderFullDate,
   REMINDER_RECURRENCE_SHORT_LABELS
 } from '../utils/reminderUtils';
+import {
+  DEFAULT_WHATSAPP_BIRTHDAY_CONFIG,
+  buildWhatsAppShareUrl,
+  formatWhatsAppDisplay,
+  getEffectiveWhatsAppNumber,
+  renderWhatsAppMessageForReminder
+} from '../utils/whatsappBirthdayUtils';
 import {
   initCalendarAuth,
   googleSignInForCalendar,
@@ -67,6 +75,14 @@ interface PersonalWorkViewProps {
     reminder: ReminderItem,
     googleToken?: string
   ) => Promise<boolean>;
+  whatsappConfig?: WhatsAppBirthdayConfig;
+  onRecordWhatsAppWish?: (
+    reminder: ReminderItem,
+    channel: 'WHATSAPP_CLOUD_API' | 'WA_ME_LINK',
+    messagePreview: string,
+    status: 'SENT' | 'OPENED_WEB' | 'FAILED',
+    errorMessage?: string
+  ) => Promise<void>;
   onShowToast: (message: string, type: 'success' | 'info' | 'error') => void;
 }
 
@@ -99,6 +115,8 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
   onToggleCompleteReminder,
   onAssignReminderSubTab,
   onSyncReminderToGoogleCalendar,
+  whatsappConfig = DEFAULT_WHATSAPP_BIRTHDAY_CONFIG,
+  onRecordWhatsAppWish,
   onShowToast
 }) => {
   const [activeSubTabId, setActiveSubTabId] = useState<string>('ALL');
@@ -498,8 +516,8 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
           remType === 'BIRTHDAY' ? 'YEARLY' : hasMultiDayEnd ? 'NONE' : remRecurrence,
         popupMinutesBefore: remPopupMinutes,
         sendEmailReminder: remEmailAlert,
-        phone: remType === 'BIRTHDAY' ? remWhatsappNumber.trim() || undefined : undefined,
-        whatsappNumber: remType === 'BIRTHDAY' ? remWhatsappNumber.trim() || undefined : undefined,
+        phone: remWhatsappNumber.trim() || undefined,
+        whatsappNumber: remWhatsappNumber.trim() || undefined,
         whatsappAutoSend:
           remType === 'BIRTHDAY' && remWhatsappNumber.trim() ? remWhatsappAutoSend : undefined,
         lastWhatsappSentYear: editingReminder?.lastWhatsappSentYear,
@@ -1177,7 +1195,46 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
                         </select>
                       )}
 
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {(() => {
+                          const effectiveWa = getEffectiveWhatsAppNumber(item);
+                          const waMsg = renderWhatsAppMessageForReminder(item, whatsappConfig);
+                          const waHref = buildWhatsAppShareUrl(
+                            effectiveWa,
+                            waMsg,
+                            whatsappConfig.defaultCountryCode
+                          );
+                          return (
+                            <a
+                              href={waHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={() => {
+                                if (isBirthday && onRecordWhatsAppWish) {
+                                  void onRecordWhatsAppWish(
+                                    item,
+                                    'WA_ME_LINK',
+                                    waMsg,
+                                    'OPENED_WEB'
+                                  );
+                                }
+                              }}
+                              title={
+                                effectiveWa
+                                  ? `Open WhatsApp chat (${formatWhatsAppDisplay(effectiveWa, whatsappConfig.defaultCountryCode)})`
+                                  : 'Open WhatsApp with message pre-filled — pick contact on your phone'
+                              }
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 min-h-[30px] rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+                                effectiveWa || isBirthday
+                                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                  : 'border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40'
+                              }`}
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              WhatsApp
+                            </a>
+                          );
+                        })()}
                         {item.googleCalendarEventId ? (
                           <>
                             {item.googleCalendarLink && (
@@ -1727,6 +1784,24 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
                     value={remTime}
                     onChange={(e) => setRemTime(e.target.value)}
                     className="w-full sm:w-44 px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 tabular-nums"
+                  />
+                </div>
+              )}
+
+              {remType !== 'BIRTHDAY' && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    <span className="inline-flex items-center gap-1">
+                      <MessageCircle className="w-3 h-3 text-emerald-600" />
+                      WhatsApp Number (Optional — for 1-tap send on phone)
+                    </span>
+                  </label>
+                  <input
+                    type="tel"
+                    value={remWhatsappNumber}
+                    onChange={(e) => setRemWhatsappNumber(e.target.value)}
+                    placeholder="+91 98765 43210 (leave blank to pick contact in WhatsApp)"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600 tabular-nums"
                   />
                 </div>
               )}
