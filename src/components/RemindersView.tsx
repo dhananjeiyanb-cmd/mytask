@@ -49,6 +49,7 @@ import {
   renderWhatsAppMessageForReminder,
   sendWhatsAppBirthdayNowApi
 } from '../utils/whatsappBirthdayUtils';
+import { isBrandEquityReminderId } from '../utils/brandEquityReminders';
 import {
   initCalendarAuth,
   googleSignInForCalendar,
@@ -867,25 +868,27 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                         {wishedThisYear ? 'Resend Auto-Wish' : 'Send Auto-Wish'}
                       </button>
                     )}
-                    <a
-                      href={waUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() => {
-                        if (isBday) {
-                          void onRecordWhatsAppWish(item, 'WA_ME_LINK', renderedMsg, 'OPENED_WEB');
+                    {!isBrandEquityReminderId(item.id) && (
+                      <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => {
+                          if (isBday) {
+                            void onRecordWhatsAppWish(item, 'WA_ME_LINK', renderedMsg, 'OPENED_WEB');
+                          }
+                        }}
+                        title={
+                          effectiveWa
+                            ? `Open WhatsApp chat with ${item.personName || item.title} (${formatWhatsAppDisplay(effectiveWa, whatsappConfig.defaultCountryCode)})`
+                            : 'Open WhatsApp with message pre-filled — pick contact on your phone to send'
                         }
-                      }}
-                      title={
-                        effectiveWa
-                          ? `Open WhatsApp chat with ${item.personName || item.title} (${formatWhatsAppDisplay(effectiveWa, whatsappConfig.defaultCountryCode)})`
-                          : 'Open WhatsApp with message pre-filled — pick contact on your phone to send'
-                      }
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shadow-xs"
-                    >
-                      <MessageCircle className="w-3.5 h-3.5" />
-                      {isBday ? 'Wish on WhatsApp' : 'WhatsApp'}
-                    </a>
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shadow-xs"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        {isBday ? 'Wish on WhatsApp' : 'WhatsApp'}
+                      </a>
+                    )}
                     {effectiveWa && (
                       <a
                         href={`tel:${effectiveWa}`}
@@ -1272,7 +1275,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
 
                   {/* WhatsApp & Google Calendar Actions */}
                   <div className="flex items-center gap-1.5">
-                    {(() => {
+                    {!isBrandEquityReminderId(item.id) && (() => {
                       const effectiveWa = getEffectiveWhatsAppNumber(item);
                       const renderedMsg = renderWhatsAppMessageForReminder(item, whatsappConfig);
                       const waUrl = buildWhatsAppShareUrl(

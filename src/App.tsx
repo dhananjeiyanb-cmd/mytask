@@ -3586,6 +3586,10 @@ export default function App() {
             onSelectTask={handleSelectTask}
             onUpdateStatus={handleUpdateStatus}
             onQuickAdd={handleQuickAdd}
+            onCreateTask={async (newTask) => {
+              await persistTaskAuto(newTask);
+              setTasks((prev) => [newTask, ...prev.filter((t) => t.id !== newTask.id)]);
+            }}
             onSaveReminder={handleSaveReminder}
             onDeleteReminder={handleDeleteReminder}
             onSyncReminderToGoogleCalendar={handleSyncReminderToGoogleCalendar}

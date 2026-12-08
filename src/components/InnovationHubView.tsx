@@ -23,6 +23,7 @@ interface InnovationHubViewProps {
   onSelectTask: (task: Task) => void;
   onUpdateStatus: (taskId: string, newStatus: TaskStatus) => void;
   onQuickAdd: (categoryPreset?: string) => void;
+  onCreateTask?: (task: Task) => Promise<void>;
   onSaveReminder?: (
     reminder: ReminderItem,
     options?: { syncToGoogleCalendar?: boolean; googleToken?: string }
@@ -41,6 +42,7 @@ export const InnovationHubView: React.FC<InnovationHubViewProps> = ({
   onSelectTask,
   onUpdateStatus,
   onQuickAdd,
+  onCreateTask,
   onSaveReminder,
   onDeleteReminder,
   onSyncReminderToGoogleCalendar,
@@ -135,10 +137,14 @@ export const InnovationHubView: React.FC<InnovationHubViewProps> = ({
         </div>
       </div>
 
-      {/* Brand Equity Coordinator Reminder Composer & Recurring Schedule */}
-      {onSaveReminder && onDeleteReminder && onSyncReminderToGoogleCalendar && onShowToast && (
+      {/* Brand Equity Coordinator Internal Daily / Bi-Weekly / Monthly Task & Reminder Schedule */}
+      {onCreateTask && onSaveReminder && onDeleteReminder && onSyncReminderToGoogleCalendar && onShowToast && (
         <BrandEquityReminderHub
+          tasks={safeTasks}
           reminders={reminders}
+          onSelectTask={onSelectTask}
+          onUpdateTaskStatus={onUpdateStatus}
+          onCreateTask={onCreateTask}
           onSaveReminder={onSaveReminder}
           onDeleteReminder={onDeleteReminder}
           onSyncReminderToGoogleCalendar={onSyncReminderToGoogleCalendar}

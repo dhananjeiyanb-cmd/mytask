@@ -1,31 +1,29 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   BellRing,
   CalendarCheck,
   CalendarPlus,
   Check,
-  Copy,
+  CheckCircle2,
+  CheckSquare,
   ExternalLink,
   Loader2,
-  Mail,
-  MessageCircle,
   Plus,
-  RotateCcw,
   Trash2
 } from 'lucide-react';
-import { ReminderItem } from '../types';
+import { ReminderItem, Task, TaskStatus } from '../types';
 import {
+  BRAND_EQUITY_FREQUENCY_META,
+  BRAND_EQUITY_FREQUENCY_ORDER,
   BRAND_EQUITY_TASKS,
-  BrandEquityAudience,
-  BrandEquityMessageFormat,
+  BrandEquityFrequency,
   BrandEquityTaskDef,
   COORDINATOR_ROLE,
   INSTITUTION_NAME,
   buildBrandEquityReminderItem,
-  buildBrandEquityReminderMessage,
+  buildBrandEquityTaskItem,
   findExistingBrandEquityReminder,
-  getBrandEquityTasksForAudience,
-  getDefaultBrandEquityPeriod
+  findExistingBrandEquityTask
 } from '../utils/brandEquityReminders';
 import {
   formatReminderFullDate,
@@ -38,7 +36,11 @@ import {
 } from '../lib/googleCalendar';
 
 interface BrandEquityReminderHubProps {
+  tasks: Task[];
   reminders: ReminderItem[];
+  onSelectTask: (task: Task) => void;
+  onUpdateTaskStatus: (taskId: string, newStatus: TaskStatus) => void;
+  onCreateTask: (task: Task) => Promise<void>;
   onSaveReminder: (
     reminder: ReminderItem,
     options?: { syncToGoogleCalendar?: boolean; googleToken?: string }
@@ -51,75 +53,68 @@ interface BrandEquityReminderHubProps {
   onShowToast: (message: string, type: 'success' | 'info' | 'error') => void;
 }
 
+type FrequencyTab = 'ALL' | BrandEquityFrequency;
+
 export const BrandEquityReminderHub: React.FC<BrandEquityReminderHubProps> = ({
+  tasks,
   reminders,
+  onSelectTask,
+  onUpdateTaskStatus,
+  onCreateTask,
   onSaveReminder,
   onDeleteReminder,
   onSyncReminderToGoogleCalendar,
   onShowToast
 }) => {
-  const [audience, setAudience] = useState<BrandEquityAudience>('BOTH');
-  const [period, setPeriod] = useState<string>(() => getDefaultBrandEquityPeriod('MONTH'));
-  const [format, setFormat] = useState<BrandEquityMessageFormat>('WHATSAPP');
-  const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>(() =>
-    BRAND_EQUITY_TASKS.map((t) => t.id)
-  );
-  const [customDraft, setCustomDraft] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [activeFreq, setActiveFreq] = useState<FrequencyTab>('ALL');
   const [syncWithGoogle, setSyncWithGoogle] = useState(false);
   const [addingTaskId, setAddingTaskId] = useState<string | null>(null);
-  const [syncingTaskId, setSyncingTaskId] = useState<string | null>(null);
+  const [addingReminderId, setAddingReminderId] = useState<string | null>(null);
+  const [syncingReminderId, setSyncingReminderId] = useState<string | null>(null);
   const [isAddingAll, setIsAddingAll] = useState(false);
 
   const todayStr = getLocalTodayDateStr();
 
-  const handleChangeAudience = (next: BrandEquityAudience) => {
-    setAudience(next);
-    const matching = getBrandEquityTasksForAudience(next).map((t) => t.id);
-    setSelectedTaskIds(matching);
-    setCustomDraft(null);
-  };
-
-  const handleToggleTaskSelection = (taskId: string) => {
-    setSelectedTaskIds((prev) =>
-      prev.includes(taskId) ? prev.filter((id) => id !== taskId) : [...prev, taskId]
-    );
-    setCustomDraft(null);
-  };
-
-  const generatedMessage = useMemo(
-    () =>
-      buildBrandEquityReminderMessage({
-        audience,
-        period,
-        format,
-        selectedTaskIds
-      }),
-    [audience, period, format, selectedTaskIds]
-  );
-
-  const displayedMessage = customDraft !== null ? customDraft : generatedMessage;
-
-  useEffect(() => {
-    if (!copied) return;
-    const t = window.setTimeout(() => setCopied(false), 2000);
-    return () => window.clearTimeout(t);
-  }, [copied]);
-
   const taskRows = useMemo(() => {
-    return BRAND_EQUITY_TASKS.map((task) => {
-      const existing = findExistingBrandEquityReminder(task, reminders);
-      const info = existing ? getReminderOccurrenceInfo(existing, todayStr) : null;
-      return { task, existing, info };
+    return BRAND_EQUITY_TASKS.map((def) => {
+      const existingTask = findExistingBrandEquityTask(def, tasks);
+      const existingReminder = findExistingBrandEquityReminder(def, reminders);
+      const reminderInfo = existingReminder
+        ? getReminderOccurrenceInfo(existingReminder, todayStr)
+        : null;
+      return { def, existingTask, existingReminder, reminderInfo };
     });
-  }, [reminders, todayStr]);
+  }, [tasks, reminders, todayStr]);
 
-  const missingTasks = useMemo(
-    () => taskRows.filter((row) => !row.existing).map((row) => row.task),
+  const countsByFreq = useMemo(() => {
+    return {
+      ALL: taskRows.length,
+      DAILY: taskRows.filter((r) => r.def.frequency === 'DAILY').length,
+      BI_WEEKLY: taskRows.filter((r) => r.def.frequency === 'BI_WEEKLY').length,
+      MONTHLY: taskRows.filter((r) => r.def.frequency === 'MONTHLY').length
+    };
+  }, [taskRows]);
+
+  const activeTasksCount = useMemo(
+    () => taskRows.filter((r) => Boolean(r.existingTask)).length,
+    [taskRows]
+  );
+  const activeRemindersCount = useMemo(
+    () => taskRows.filter((r) => Boolean(r.existingReminder)).length,
     [taskRows]
   );
 
-  const addedCount = BRAND_EQUITY_TASKS.length - missingTasks.length;
+  const missingTaskDefs = useMemo(
+    () => taskRows.filter((r) => !r.existingTask).map((r) => r.def),
+    [taskRows]
+  );
+  const missingReminderDefs = useMemo(
+    () => taskRows.filter((r) => !r.existingReminder).map((r) => r.def),
+    [taskRows]
+  );
+
+  const visibleFrequencies: BrandEquityFrequency[] =
+    activeFreq === 'ALL' ? BRAND_EQUITY_FREQUENCY_ORDER : [activeFreq];
 
   const ensureGoogleToken = async (): Promise<string | null> => {
     const cached = getCachedAccessToken();
@@ -133,42 +128,56 @@ export const BrandEquityReminderHub: React.FC<BrandEquityReminderHubProps> = ({
     }
   };
 
-  const handleAddSingleReminder = async (task: BrandEquityTaskDef) => {
-    setAddingTaskId(task.id);
+  const handleAddSingleTask = async (def: BrandEquityTaskDef) => {
+    setAddingTaskId(def.id);
     try {
-      let token: string | undefined;
-      if (syncWithGoogle) {
-        const obtained = await ensureGoogleToken();
-        if (obtained) token = obtained;
-      }
-      const item = buildBrandEquityReminderItem(task, todayStr);
-      await onSaveReminder(item, {
-        syncToGoogleCalendar: Boolean(syncWithGoogle && token),
-        googleToken: token
-      });
+      const item = buildBrandEquityTaskItem(def, todayStr);
+      await onCreateTask(item);
     } finally {
       setAddingTaskId(null);
     }
   };
 
-  const handleAddAllMissingReminders = async () => {
-    if (missingTasks.length === 0) return;
-    setIsAddingAll(true);
+  const handleAddSingleReminder = async (def: BrandEquityTaskDef) => {
+    setAddingReminderId(def.id);
     try {
       let token: string | undefined;
       if (syncWithGoogle) {
         const obtained = await ensureGoogleToken();
         if (obtained) token = obtained;
       }
-      for (const task of missingTasks) {
-        const item = buildBrandEquityReminderItem(task, todayStr);
-        await onSaveReminder(item, {
+      const item = buildBrandEquityReminderItem(def, todayStr);
+      await onSaveReminder(item, {
+        syncToGoogleCalendar: Boolean(syncWithGoogle && token),
+        googleToken: token
+      });
+    } finally {
+      setAddingReminderId(null);
+    }
+  };
+
+  const handleAddAllMissing = async () => {
+    if (missingTaskDefs.length === 0 && missingReminderDefs.length === 0) return;
+    setIsAddingAll(true);
+    try {
+      let token: string | undefined;
+      if (syncWithGoogle && missingReminderDefs.length > 0) {
+        const obtained = await ensureGoogleToken();
+        if (obtained) token = obtained;
+      }
+
+      for (const def of missingTaskDefs) {
+        await onCreateTask(buildBrandEquityTaskItem(def, todayStr));
+      }
+      for (const def of missingReminderDefs) {
+        await onSaveReminder(buildBrandEquityReminderItem(def, todayStr), {
           syncToGoogleCalendar: Boolean(syncWithGoogle && token),
           googleToken: token
         });
       }
+
       onShowToast(
-        `Added ${missingTasks.length} Brand Equity reminder${missingTasks.length === 1 ? '' : 's'} to your Reminders schedule.`,
+        `Added ${missingTaskDefs.length} task(s) and ${missingReminderDefs.length} recurring reminder(s) for Brand Equity.`,
         'success'
       );
     } finally {
@@ -176,30 +185,18 @@ export const BrandEquityReminderHub: React.FC<BrandEquityReminderHubProps> = ({
     }
   };
 
-  const handleSyncExistingToCalendar = async (reminder: ReminderItem, taskId: string) => {
-    setSyncingTaskId(taskId);
+  const handleSyncExistingToCalendar = async (reminder: ReminderItem, defId: string) => {
+    setSyncingReminderId(defId);
     try {
       const token = await ensureGoogleToken();
       if (!token) return;
       await onSyncReminderToGoogleCalendar(reminder, token);
     } finally {
-      setSyncingTaskId(null);
+      setSyncingReminderId(null);
     }
   };
 
-  const handleCopyMessage = async () => {
-    try {
-      await navigator.clipboard.writeText(displayedMessage);
-      setCopied(true);
-      onShowToast('Brand Equity reminder message copied to clipboard.', 'success');
-    } catch {
-      onShowToast('Unable to copy automatically — please select and copy the text.', 'error');
-    }
-  };
-
-  const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(displayedMessage)}`;
-  const emailSubject = `Brand Equity Deliverables Reminder – ${period.trim() || getDefaultBrandEquityPeriod('MONTH')} | ${INSTITUTION_NAME}`;
-  const emailShareUrl = `mailto:?subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(displayedMessage)}`;
+  const hasAnyMissing = missingTaskDefs.length > 0 || missingReminderDefs.length > 0;
 
   return (
     <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 overflow-hidden">
@@ -209,14 +206,18 @@ export const BrandEquityReminderHub: React.FC<BrandEquityReminderHubProps> = ({
           <div className="flex items-center gap-2 flex-wrap">
             <BellRing className="w-4 h-4 text-[#6C47FF] dark:text-indigo-400 shrink-0" />
             <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-              {COORDINATOR_ROLE} — Reminder &amp; Schedule
+              {COORDINATOR_ROLE} — Task &amp; Reminder Schedule
             </h2>
+            <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 tabular-nums">
+              {activeTasksCount}/{BRAND_EQUITY_TASKS.length} Tasks
+            </span>
+            <span className="text-slate-300 dark:text-slate-600">·</span>
             <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
-              {addedCount}/{BRAND_EQUITY_TASKS.length} in Reminders
+              {activeRemindersCount}/{BRAND_EQUITY_TASKS.length} Reminders
             </span>
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            {INSTITUTION_NAME} · Compose Faculty/HoD reminder messages and track all 8 recurring schedules in Reminders.
+            {INSTITUTION_NAME} · Internal Daily, Bi-Weekly &amp; Monthly task and reminder schedule.
           </p>
         </div>
 
@@ -228,14 +229,14 @@ export const BrandEquityReminderHub: React.FC<BrandEquityReminderHubProps> = ({
               onChange={(e) => setSyncWithGoogle(e.target.checked)}
               className="rounded border-slate-300 text-[#6C47FF] focus:ring-[#6C47FF]"
             />
-            Also add to Google Calendar
+            Also add reminders to Google Calendar
           </label>
 
-          {missingTasks.length > 0 ? (
+          {hasAnyMissing ? (
             <button
               type="button"
               disabled={isAddingAll}
-              onClick={() => void handleAddAllMissingReminders()}
+              onClick={() => void handleAddAllMissing()}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#6C47FF] hover:bg-[#5B38EE] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
             >
               {isAddingAll ? (
@@ -243,309 +244,231 @@ export const BrandEquityReminderHub: React.FC<BrandEquityReminderHubProps> = ({
               ) : (
                 <Plus className="w-3.5 h-3.5" />
               )}
-              {addedCount === 0
-                ? 'Add All 8 to Reminders'
-                : `Add Remaining ${missingTasks.length} to Reminders`}
+              {activeTasksCount === 0 && activeRemindersCount === 0
+                ? 'Add All 8 to Tasks & Reminders'
+                : 'Add Remaining to Tasks & Reminders'}
             </button>
           ) : (
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-xs font-semibold whitespace-nowrap">
               <Check className="w-3.5 h-3.5" />
-              All 8 Reminders Active
+              All 8 Tasks &amp; Reminders Active
             </span>
           )}
         </div>
       </div>
 
-      {/* Main Split Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
-        {/* Left: 8 Fixed Tasks & Live Reminder Status */}
-        <div className="lg:col-span-6 p-4 sm:p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Brand Equity Tasks &amp; Deadlines ({selectedTaskIds.length}/{BRAND_EQUITY_TASKS.length} in message)
-            </h3>
+      {/* Frequency Filter Bar: All | Daily | Bi-Weekly | Monthly */}
+      <div className="px-5 pt-3.5 pb-2 border-b border-slate-200/80 dark:border-slate-800 flex items-center gap-2 flex-wrap">
+        {(
+          [
+            { id: 'ALL', label: 'All Schedules', count: countsByFreq.ALL },
+            { id: 'DAILY', label: 'Daily', count: countsByFreq.DAILY },
+            { id: 'BI_WEEKLY', label: 'Bi-Weekly', count: countsByFreq.BI_WEEKLY },
+            { id: 'MONTHLY', label: 'Monthly', count: countsByFreq.MONTHLY }
+          ] as Array<{ id: FrequencyTab; label: string; count: number }>
+        ).map((tab) => {
+          const isActive = activeFreq === tab.id;
+          return (
             <button
+              key={tab.id}
               type="button"
-              onClick={() => {
-                setSelectedTaskIds(
-                  selectedTaskIds.length === BRAND_EQUITY_TASKS.length
-                    ? []
-                    : BRAND_EQUITY_TASKS.map((t) => t.id)
-                );
-                setCustomDraft(null);
-              }}
-              className="text-[11px] font-semibold text-[#6C47FF] dark:text-indigo-400 hover:underline cursor-pointer"
+              onClick={() => setActiveFreq(tab.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                isActive
+                  ? 'bg-[#6C47FF] text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-slate-700'
+              }`}
             >
-              {selectedTaskIds.length === BRAND_EQUITY_TASKS.length ? 'Uncheck all' : 'Select all 8'}
+              <span>{tab.label}</span>
+              <span
+                className={`text-[11px] tabular-nums ${
+                  isActive ? 'text-indigo-100' : 'text-slate-400 dark:text-slate-500'
+                }`}
+              >
+                ({tab.count})
+              </span>
             </button>
-          </div>
+          );
+        })}
+      </div>
 
-          <div className="border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-200/80 dark:divide-slate-800 overflow-hidden">
-            {taskRows.map(({ task, existing, info }) => {
-              const isChecked = selectedTaskIds.includes(task.id);
-              const isAdding = addingTaskId === task.id;
-              const isSyncing = syncingTaskId === task.id;
+      {/* Grouped Schedule List by Daily, Bi-Weekly, Monthly */}
+      <div className="p-4 sm:p-5 space-y-5">
+        {visibleFrequencies.map((freq) => {
+          const meta = BRAND_EQUITY_FREQUENCY_META[freq];
+          const rows = taskRows.filter((r) => r.def.frequency === freq);
 
-              return (
-                <div
-                  key={task.id}
-                  className="px-3.5 py-2.5 flex items-start justify-between gap-3 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
-                >
-                  <label className="flex items-start gap-2.5 min-w-0 flex-1 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={isChecked}
-                      onChange={() => handleToggleTaskSelection(task.id)}
-                      className="mt-0.5 rounded border-slate-300 text-[#6C47FF] focus:ring-[#6C47FF]"
-                    />
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-slate-900 dark:text-white leading-snug">
-                        {task.title}
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                        <span>{task.deadlineText}</span>
-                        <span> · </span>
-                        <span className="font-medium text-slate-700 dark:text-slate-300">
-                          {task.owner}
-                        </span>
-                      </div>
-                      {existing && info && (
-                        <div className="text-[11px] text-emerald-700 dark:text-emerald-400 mt-0.5 tabular-nums">
-                          Next reminder: {info.countdownLabel} ({formatReminderFullDate(info.nextDate)})
-                        </div>
-                      )}
-                    </div>
-                  </label>
+          return (
+            <div key={freq} className="space-y-2">
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="flex items-baseline gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                    {meta.label}
+                  </h3>
+                  <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                    {meta.subtitle}
+                  </span>
+                </div>
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                  {rows.length} {rows.length === 1 ? 'item' : 'items'}
+                </span>
+              </div>
 
-                  <div className="flex items-center gap-1 shrink-0 pt-0.5">
-                    {existing ? (
-                      <>
-                        {existing.googleCalendarLink ? (
-                          <a
-                            href={existing.googleCalendarLink}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            title="Open in Google Calendar"
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-[11px] font-medium whitespace-nowrap"
+              <div className="border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-200/80 dark:divide-slate-800 overflow-hidden">
+                {rows.map(({ def, existingTask, existingReminder, reminderInfo }) => {
+                  const isAddingTask = addingTaskId === def.id;
+                  const isAddingReminder = addingReminderId === def.id;
+                  const isSyncingCal = syncingReminderId === def.id;
+                  const isTaskDone = existingTask?.status === 'COMPLETED';
+
+                  return (
+                    <div
+                      key={def.id}
+                      className="px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                    >
+                      {/* Left: Title, Cadence & Owner */}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span
+                            className={`text-sm font-semibold ${
+                              isTaskDone
+                                ? 'line-through text-slate-400 dark:text-slate-500'
+                                : 'text-slate-900 dark:text-white'
+                            }`}
                           >
-                            <CalendarCheck className="w-3 h-3" />
-                            Calendar
-                            <ExternalLink className="w-2.5 h-2.5 opacity-70" />
-                          </a>
+                            {def.title}
+                          </span>
+                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            · {def.deadlineText}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span>
+                            Responsible:{' '}
+                            <strong className="font-medium text-slate-700 dark:text-slate-300">
+                              {def.owner}
+                            </strong>
+                          </span>
+                          {existingReminder && reminderInfo && (
+                            <span className="text-emerald-700 dark:text-emerald-400 tabular-nums">
+                              · Next reminder: {reminderInfo.countdownLabel} (
+                              {formatReminderFullDate(reminderInfo.nextDate)})
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Right: Task Action + Reminder & Calendar Action */}
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {/* Task control */}
+                        {existingTask ? (
+                          <div className="inline-flex items-center rounded-lg border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/60 dark:bg-indigo-950/30 overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateTaskStatus(
+                                  existingTask.id,
+                                  isTaskDone ? 'PENDING' : 'COMPLETED'
+                                )
+                              }
+                              title={isTaskDone ? 'Mark task pending' : 'Mark task completed'}
+                              className="px-2 py-1.5 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/40 cursor-pointer"
+                            >
+                              <CheckCircle2
+                                className={`w-3.5 h-3.5 ${
+                                  isTaskDone ? 'text-emerald-600 dark:text-emerald-400' : ''
+                                }`}
+                              />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onSelectTask(existingTask)}
+                              className="pr-2.5 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:underline cursor-pointer whitespace-nowrap"
+                            >
+                              {isTaskDone ? 'Task Done' : 'Open Task'}
+                            </button>
+                          </div>
                         ) : (
                           <button
                             type="button"
-                            disabled={isSyncing}
-                            onClick={() => void handleSyncExistingToCalendar(existing, task.id)}
-                            title="Add this reminder to Google Calendar"
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-[#6C47FF] hover:text-[#6C47FF] text-slate-600 dark:text-slate-300 text-[11px] font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                            disabled={isAddingTask || isAddingAll}
+                            onClick={() => void handleAddSingleTask(def)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
                           >
-                            {isSyncing ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
+                            {isAddingTask ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             ) : (
-                              <CalendarPlus className="w-3 h-3" />
+                              <CheckSquare className="w-3.5 h-3.5" />
                             )}
-                            Calendar
+                            + Task
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => void onDeleteReminder(existing.id)}
-                          title="Remove from Reminders"
-                          className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={isAdding || isAddingAll}
-                        onClick={() => void handleAddSingleReminder(task)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/30 hover:bg-indigo-100 dark:hover:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                      >
-                        {isAdding ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
+
+                        {/* Reminder & Google Calendar control */}
+                        {existingReminder ? (
+                          <div className="inline-flex items-center gap-1">
+                            {existingReminder.googleCalendarLink ? (
+                              <a
+                                href={existingReminder.googleCalendarLink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="Open in Google Calendar"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-xs font-medium whitespace-nowrap"
+                              >
+                                <CalendarCheck className="w-3.5 h-3.5" />
+                                In Calendar
+                                <ExternalLink className="w-3 h-3 opacity-70" />
+                              </a>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isSyncingCal}
+                                onClick={() =>
+                                  void handleSyncExistingToCalendar(existingReminder, def.id)
+                                }
+                                title="Add this recurring reminder to Google Calendar"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-[#6C47FF] hover:text-[#6C47FF] text-slate-600 dark:text-slate-300 text-xs font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                              >
+                                {isSyncingCal ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <CalendarPlus className="w-3.5 h-3.5" />
+                                )}
+                                Calendar
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => void onDeleteReminder(existingReminder.id)}
+                              title="Remove from Reminders"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         ) : (
-                          <Plus className="w-3 h-3" />
+                          <button
+                            type="button"
+                            disabled={isAddingReminder || isAddingAll}
+                            onClick={() => void handleAddSingleReminder(def)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                          >
+                            {isAddingReminder ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <BellRing className="w-3.5 h-3.5" />
+                            )}
+                            + Reminder
+                          </button>
                         )}
-                        Add Reminder
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Right: Reminder Message Composer */}
-        <div className="lg:col-span-6 p-4 sm:p-5 space-y-3.5 flex flex-col">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {/* Audience Selector */}
-            <div>
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
-                Audience
-              </label>
-              <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80">
-                {(
-                  [
-                    { id: 'BOTH', label: 'Both' },
-                    { id: 'HODS', label: 'HoDs' },
-                    { id: 'FACULTY', label: 'Faculty' }
-                  ] as Array<{ id: BrandEquityAudience; label: string }>
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => handleChangeAudience(opt.id)}
-                    className={`py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                      audience === opt.id
-                        ? 'bg-white dark:bg-slate-900 text-[#6C47FF] dark:text-indigo-400 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
-
-            {/* Format Selector */}
-            <div>
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
-                Message Format
-              </label>
-              <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFormat('WHATSAPP');
-                    setCustomDraft(null);
-                  }}
-                  className={`py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                    format === 'WHATSAPP'
-                      ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  WhatsApp
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFormat('CIRCULAR');
-                    setCustomDraft(null);
-                  }}
-                  className={`py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                    format === 'CIRCULAR'
-                      ? 'bg-white dark:bg-slate-900 text-[#6C47FF] dark:text-indigo-400 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  Official Circular
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Week / Month Input */}
-          <div>
-            <div className="flex items-center justify-between gap-2 mb-1">
-              <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Week / Month
-              </label>
-              <div className="flex items-center gap-2 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPeriod(getDefaultBrandEquityPeriod('WEEK'));
-                    setCustomDraft(null);
-                  }}
-                  className="font-semibold text-[#6C47FF] dark:text-indigo-400 hover:underline cursor-pointer"
-                >
-                  This Week
-                </button>
-                <span className="text-slate-300 dark:text-slate-600">·</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPeriod(getDefaultBrandEquityPeriod('MONTH'));
-                    setCustomDraft(null);
-                  }}
-                  className="font-semibold text-[#6C47FF] dark:text-indigo-400 hover:underline cursor-pointer"
-                >
-                  This Month
-                </button>
-              </div>
-            </div>
-            <input
-              type="text"
-              value={period}
-              onChange={(e) => {
-                setPeriod(e.target.value);
-                setCustomDraft(null);
-              }}
-              placeholder="e.g., Week 2 – December 2026 or December 2026"
-              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#6C47FF]"
-            />
-          </div>
-
-          {/* Live Editable Message Box */}
-          <div className="flex-1 flex flex-col min-h-0">
-            <div className="flex items-center justify-between gap-2 mb-1">
-              <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Ready-to-Send Reminder Message
-              </label>
-              {customDraft !== null && (
-                <button
-                  type="button"
-                  onClick={() => setCustomDraft(null)}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  Reset template
-                </button>
-              )}
-            </div>
-            <textarea
-              rows={12}
-              value={displayedMessage}
-              onChange={(e) => setCustomDraft(e.target.value)}
-              className="w-full flex-1 px-3.5 py-2.5 text-xs leading-relaxed rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#6C47FF] font-sans resize-y"
-            />
-          </div>
-
-          {/* Share / Copy Actions */}
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => void handleCopyMessage()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#6C47FF] hover:bg-[#5B38EE] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
-            >
-              {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              {copied ? 'Copied' : 'Copy Message'}
-            </button>
-
-            <a
-              href={whatsappShareUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors whitespace-nowrap"
-            >
-              <MessageCircle className="w-3.5 h-3.5" />
-              Send on WhatsApp
-            </a>
-
-            <a
-              href={emailShareUrl}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors whitespace-nowrap"
-            >
-              <Mail className="w-3.5 h-3.5" />
-              Open Email
-            </a>
-          </div>
-        </div>
+          );
+        })}
       </div>
     </section>
   );
