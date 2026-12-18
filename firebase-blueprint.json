@@ -472,6 +472,10 @@
           "type": "object",
           "description": "User's fixed sender WhatsApp number, birthday wish templates, schedule, and delivery logs for automatic birthday wishes."
         },
+        "brandEquityLogs": {
+          "type": "array",
+          "description": "Bounded list of monthly Brand Equity task completion logs grouped by YYYY-MM month and slot (max 1000)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

@@ -62,6 +62,11 @@ import {
   BulkImportResult
 } from './BulkRemindersUploadModal';
 import { WhatsAppBirthdayModal } from './WhatsAppBirthdayModal';
+import { AcademicScheduleModal } from './AcademicScheduleModal';
+import {
+  COMBINED_EVEN_SEM_2026_27_DATES,
+  isAcademicScheduleReminder
+} from '../utils/academicScheduleEven2026_27';
 
 interface RemindersViewProps {
   reminders: ReminderItem[];
@@ -93,7 +98,7 @@ interface RemindersViewProps {
   onShowToast: (message: string, type: 'success' | 'info' | 'error') => void;
 }
 
-type FilterTab = 'TODAY_UPCOMING' | 'BILL' | 'SPECIAL_DAY' | 'BIRTHDAY' | 'GENERAL' | 'SYNCED';
+type FilterTab = 'TODAY_UPCOMING' | 'BILL' | 'SPECIAL_DAY' | 'BIRTHDAY' | 'ACADEMIC' | 'GENERAL' | 'SYNCED';
 type UpcomingWindow = 0 | 7 | 15 | 30;
 
 const LEAD_TIME_OPTIONS = [
@@ -160,6 +165,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [isWhatsAppModalOpen, setIsWhatsAppModalOpen] = useState(false);
+  const [isAcademicModalOpen, setIsAcademicModalOpen] = useState(false);
 
   // Composer Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -502,6 +508,10 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
       (r) => !r.item.isCompleted && r.info.daysUntil >= 0 && r.info.daysUntil <= 30
     ).length;
 
+    const totalAcademic = enrichedReminders.filter((r) =>
+      isAcademicScheduleReminder(r.item)
+    ).length;
+
     const birthdaysWithWhatsappCount = enrichedReminders.filter(
       (r) => r.item.type === 'BIRTHDAY' && Boolean(getEffectiveWhatsAppNumber(r.item))
     ).length;
@@ -512,6 +522,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
       birthdaysWithWhatsappCount,
       totalSpecialDays,
       totalGeneral,
+      totalAcademic,
       todayCount,
       todayAndUpcomingCount,
       upcoming30DaysCount,
@@ -557,6 +568,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
         if (activeTab === 'BILL' && item.type !== 'BILL') return false;
         if (activeTab === 'BIRTHDAY' && item.type !== 'BIRTHDAY') return false;
         if (activeTab === 'SPECIAL_DAY' && item.type !== 'SPECIAL_DAY') return false;
+        if (activeTab === 'ACADEMIC' && !isAcademicScheduleReminder(item)) return false;
         if (activeTab === 'GENERAL' && item.type !== 'GENERAL') return false;
         if (activeTab === 'SYNCED' && !item.googleCalendarEventId) return false;
         if (!q) return true;
@@ -635,6 +647,14 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            onClick={() => setIsAcademicModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <CalendarCheck className="w-3.5 h-3.5" />
+            Even Sem 2026–27 ({COMBINED_EVEN_SEM_2026_27_DATES.length})
+          </button>
+
           <button
             onClick={() => setIsWhatsAppModalOpen(true)}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
@@ -781,6 +801,30 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
           Templates &amp; Sender Setup
         </button>
       </div>
+
+      {/* Even Sem 2026–27 Combined Academic Schedule Quick-Add Bar */}
+      {stats.totalAcademic === 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-2.5 px-4 rounded-xl border border-indigo-200/80 dark:border-indigo-900/60 bg-indigo-50/50 dark:bg-indigo-950/20">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <CalendarCheck className="w-4 h-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
+            <div className="text-xs text-slate-700 dark:text-slate-300 truncate">
+              <span className="font-semibold text-slate-900 dark:text-white">
+                Even Sem 2026–27 Combined Schedule Ready:
+              </span>{' '}
+              <span className="tabular-nums">
+                {COMBINED_EVEN_SEM_2026_27_DATES.length} unique dates (II, III, IV B.E/B.Tech &amp; II M.E/M.Tech/MBA merged — 0 repeated dates)
+              </span>
+            </div>
+          </div>
+          <button
+            onClick={() => setIsAcademicModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <CalendarPlus className="w-3.5 h-3.5" />
+            Review &amp; Add to Reminders &amp; Calendar
+          </button>
+        </div>
+      )}
 
       {/* Today's Due Bills, Celebrations & Special Days Spotlight */}
       {stats.todayCelebrations.length > 0 && (
@@ -974,6 +1018,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                 { id: 'BILL', label: 'Bills (Phone, EB, LIC)', count: stats.totalBills },
                 { id: 'SPECIAL_DAY', label: 'Special Days', count: stats.totalSpecialDays },
                 { id: 'BIRTHDAY', label: 'Birthdays', count: stats.totalBirthdays },
+                { id: 'ACADEMIC', label: 'Academic 2026–27', count: stats.totalAcademic },
                 {
                   id: 'GENERAL',
                   label: 'General',
@@ -2218,6 +2263,17 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
         serverStatus={whatsappServerStatus}
         onSaveConfig={onSaveWhatsAppConfig}
         onRecordSentWish={onRecordWhatsAppWish}
+        onShowToast={onShowToast}
+      />
+
+      {/* Combined Even Sem 2026-27 Academic Schedule Modal (Deduplicated II/III/IV Yr & II PG) */}
+      <AcademicScheduleModal
+        isOpen={isAcademicModalOpen}
+        onClose={() => setIsAcademicModalOpen(false)}
+        existingReminders={reminders}
+        googleToken={googleToken}
+        onEnsureGoogleToken={ensureGoogleToken}
+        onImportReminders={onBulkImportReminders}
         onShowToast={onShowToast}
       />
     </div>

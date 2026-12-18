@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   BarChart3, 
   PieChart as PieChartIcon, 
@@ -41,24 +41,40 @@ import {
   AreaChart,
   Area
 } from 'recharts';
-import { Task, TaskStatus, Priority, MainCategory, CustomCategoryItem } from '../types';
+import { Task, TaskStatus, Priority, MainCategory, CustomCategoryItem, BrandEquityCompletionLog } from '../types';
 import { calculateDashboardStats, getTodayFormatted, getAllCategories } from '../utils/taskUtils';
 import { CategoryProductivityProgress } from './CategoryProductivityProgress';
+import { BrandEquityMonthlyReport } from './BrandEquityMonthlyReport';
+
+export type ReportSubTab = 'DONE_TASKS' | 'BRAND_EQUITY' | 'ANALYTICS_CHARTS' | 'CATEGORY_KPIS';
 
 interface ReportsViewProps {
   tasks?: Task[];
+  brandEquityLogs?: BrandEquityCompletionLog[];
+  initialTab?: ReportSubTab;
+  initialBrandEquityMonth?: string;
+  onToggleBrandEquityCompletion?: (params: {
+    taskDefId: string;
+    monthKey: string;
+    slotKey: string;
+    note?: string;
+    forceCompleted?: boolean;
+  }) => Promise<void>;
   onSelectTask?: (task: Task) => void;
   onUpdateStatus?: (taskId: string, newStatus: TaskStatus) => void;
   onQuickAdd?: () => void;
   customCategories?: CustomCategoryItem[];
 }
 
-type ReportSubTab = 'DONE_TASKS' | 'ANALYTICS_CHARTS' | 'CATEGORY_KPIS';
 type DateRangeFilter = 'ALL' | 'TODAY' | 'YESTERDAY' | 'THIS_WEEK' | 'THIS_MONTH' | 'LAST_30_DAYS';
 type ViewModeType = 'TABLE' | 'CARDS';
 
 export const ReportsView: React.FC<ReportsViewProps> = ({ 
   tasks = [], 
+  brandEquityLogs = [],
+  initialTab,
+  initialBrandEquityMonth,
+  onToggleBrandEquityCompletion,
   onSelectTask,
   onUpdateStatus,
   onQuickAdd,
@@ -69,7 +85,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const stats = calculateDashboardStats(safeTasks);
 
   // Sub Tab Navigation
-  const [activeTab, setActiveTab] = useState<ReportSubTab>('DONE_TASKS');
+  const [activeTab, setActiveTab] = useState<ReportSubTab>(initialTab || 'DONE_TASKS');
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
 
   // Filter States for Done Report
   const [dateRangeFilter, setDateRangeFilter] = useState<DateRangeFilter>('ALL');
@@ -374,7 +396,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
 
         {/* Global Tab Switcher */}
-        <div className="flex items-center bg-slate-100 dark:bg-slate-800/90 p-1 rounded-xl border border-slate-200 dark:border-slate-700 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center bg-slate-100 dark:bg-slate-800/90 p-1 rounded-xl border border-slate-200 dark:border-slate-700 self-start sm:self-auto gap-1">
           <button
             onClick={() => setActiveTab('DONE_TASKS')}
             className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
@@ -385,6 +407,18 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           >
             <CheckCircle2 className="w-3.5 h-3.5" />
             <span>Completed Tasks ({completedTasks.length})</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('BRAND_EQUITY')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+              activeTab === 'BRAND_EQUITY'
+                ? 'bg-violet-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+            }`}
+          >
+            <Calendar className="w-3.5 h-3.5" />
+            <span>Brand Equity Monthly</span>
           </button>
 
           <button
@@ -413,7 +447,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
       </div>
 
-      {/* Top Banner KPI Cards */}
+      {/* Top Banner KPI Cards (shown for general task tabs) */}
+      {activeTab !== 'BRAND_EQUITY' && (
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         
         <div className="bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/80 p-4 rounded-2xl shadow-xs flex items-center gap-3.5">
@@ -493,6 +528,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
 
       </div>
+      )}
+
+      {/* ======================================================== */}
+      {/* SUB-VIEW 0: BRAND EQUITY MONTHLY AUDIT & ARCHIVE         */}
+      {/* ======================================================== */}
+      {activeTab === 'BRAND_EQUITY' && (
+        <BrandEquityMonthlyReport
+          tasks={safeTasks}
+          brandEquityLogs={brandEquityLogs}
+          initialMonthKey={initialBrandEquityMonth}
+          onToggleBrandEquityCompletion={onToggleBrandEquityCompletion}
+          onSelectTask={onSelectTask}
+        />
+      )}
 
       {/* ======================================================== */}
       {/* SUB-VIEW 1: COMPLETED / DONE TASKS REPORT & AUDIT LOG   */}

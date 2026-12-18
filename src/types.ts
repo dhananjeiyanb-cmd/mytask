@@ -569,3 +569,14 @@ export interface ActiveSmartPopup {
   waterTargetMl?: number;
 }
 
+export interface BrandEquityCompletionLog {
+  id: string;              // Deterministic key, e.g. "2026-12__REM_BRAND_PITCH_DAY__MONTHLY"
+  taskDefId: string;       // One of the 8 Brand Equity task IDs (REM_BRAND_*)
+  monthKey: string;        // "YYYY-MM", e.g. "2026-12"
+  slotKey: string;         // "MONTHLY" | "CYCLE_1" | "CYCLE_2" | "YYYY-MM-DD"
+  completedDate: string;   // "YYYY-MM-DD"
+  completedAtIso: string;  // ISO timestamp
+  note?: string;           // Optional department/event proof or remarks
+}
+
+

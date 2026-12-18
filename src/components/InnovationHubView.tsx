@@ -13,13 +13,22 @@ import {
   Globe,
   MapPin
 } from 'lucide-react';
-import { Task, InnovationLevel, TaskStatus, ReminderItem } from '../types';
+import { Task, InnovationLevel, TaskStatus, ReminderItem, BrandEquityCompletionLog } from '../types';
 import { TaskCard } from './TaskCard';
 import { BrandEquityReminderHub } from './BrandEquityReminderHub';
 
 interface InnovationHubViewProps {
   tasks?: Task[];
   reminders?: ReminderItem[];
+  brandEquityLogs?: BrandEquityCompletionLog[];
+  onToggleBrandEquityCompletion?: (params: {
+    taskDefId: string;
+    monthKey: string;
+    slotKey: string;
+    note?: string;
+    forceCompleted?: boolean;
+  }) => Promise<void>;
+  onOpenBrandEquityReport?: (monthKey: string) => void;
   onSelectTask: (task: Task) => void;
   onUpdateStatus: (taskId: string, newStatus: TaskStatus) => void;
   onQuickAdd: (categoryPreset?: string) => void;
@@ -39,6 +48,9 @@ interface InnovationHubViewProps {
 export const InnovationHubView: React.FC<InnovationHubViewProps> = ({
   tasks = [],
   reminders = [],
+  brandEquityLogs = [],
+  onToggleBrandEquityCompletion,
+  onOpenBrandEquityReport,
   onSelectTask,
   onUpdateStatus,
   onQuickAdd,
@@ -138,19 +150,27 @@ export const InnovationHubView: React.FC<InnovationHubViewProps> = ({
       </div>
 
       {/* Brand Equity Coordinator Internal Daily / Bi-Weekly / Monthly Task & Reminder Schedule */}
-      {onCreateTask && onSaveReminder && onDeleteReminder && onSyncReminderToGoogleCalendar && onShowToast && (
-        <BrandEquityReminderHub
-          tasks={safeTasks}
-          reminders={reminders}
-          onSelectTask={onSelectTask}
-          onUpdateTaskStatus={onUpdateStatus}
-          onCreateTask={onCreateTask}
-          onSaveReminder={onSaveReminder}
-          onDeleteReminder={onDeleteReminder}
-          onSyncReminderToGoogleCalendar={onSyncReminderToGoogleCalendar}
-          onShowToast={onShowToast}
-        />
-      )}
+      {onCreateTask &&
+        onToggleBrandEquityCompletion &&
+        onSaveReminder &&
+        onDeleteReminder &&
+        onSyncReminderToGoogleCalendar &&
+        onShowToast && (
+          <BrandEquityReminderHub
+            tasks={safeTasks}
+            reminders={reminders}
+            brandEquityLogs={brandEquityLogs}
+            onToggleBrandEquityCompletion={onToggleBrandEquityCompletion}
+            onOpenBrandEquityReport={onOpenBrandEquityReport}
+            onSelectTask={onSelectTask}
+            onUpdateTaskStatus={onUpdateStatus}
+            onCreateTask={onCreateTask}
+            onSaveReminder={onSaveReminder}
+            onDeleteReminder={onDeleteReminder}
+            onSyncReminderToGoogleCalendar={onSyncReminderToGoogleCalendar}
+            onShowToast={onShowToast}
+          />
+        )}
 
       {/* Achievement Tracker Table (Section 11) */}
       <section className="bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-5 sm:p-6 shadow-xs">

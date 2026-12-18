@@ -1,4 +1,11 @@
-import { RecurrencePattern, ReminderItem, ReminderRecurrence, SubCategory, Task } from '../types';
+import {
+  BrandEquityCompletionLog,
+  RecurrencePattern,
+  ReminderItem,
+  ReminderRecurrence,
+  SubCategory,
+  Task
+} from '../types';
 import { getLocalTodayDateStr } from './reminderUtils';
 
 export type BrandEquityFrequency = 'DAILY' | 'BI_WEEKLY' | 'MONTHLY';
@@ -247,3 +254,313 @@ export const findExistingBrandEquityTask = (
       t.title.toLowerCase().includes(needle)
   );
 };
+
+// ============================================================================
+// Monthly Brand Equity Completion Tracking & Audit Helpers (e.g. Dec 2026)
+// ============================================================================
+
+export const getMonthKeyFromDateStr = (dateStr = getLocalTodayDateStr()): string => {
+  const match = /^(\d{4})-(\d{2})/.exec(dateStr || '');
+  if (match) return `${match[1]}-${match[2]}`;
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+};
+
+export const formatMonthKeyLabel = (monthKey: string): string => {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!match) return monthKey;
+  const d = new Date(Number(match[1]), Number(match[2]) - 1, 1);
+  return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+};
+
+export const formatMonthKeyShort = (monthKey: string): string => {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!match) return monthKey;
+  const d = new Date(Number(match[1]), Number(match[2]) - 1, 1);
+  return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+};
+
+export const shiftMonthKey = (monthKey: string, deltaMonths: number): string => {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!match) return getMonthKeyFromDateStr();
+  const d = new Date(Number(match[1]), Number(match[2]) - 1 + deltaMonths, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+
+export const getDaysInMonth = (monthKey: string): number => {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!match) return 30;
+  return new Date(Number(match[1]), Number(match[2]), 0).getDate();
+};
+
+export const makeBrandEquityLogId = (
+  monthKey: string,
+  taskDefId: string,
+  slotKey: string
+): string => {
+  const cleanMonth = monthKey.replace(/[^0-9]/g, '');
+  const cleanTask = taskDefId.replace(/[^a-zA-Z0-9_]/g, '_');
+  const cleanSlot = slotKey.replace(/[^a-zA-Z0-9_]/g, '_');
+  return `BELOG_${cleanMonth}_${cleanTask}_${cleanSlot}`.slice(0, 120);
+};
+
+export const getSlotLabel = (frequency: BrandEquityFrequency, slotKey: string, monthKey: string): string => {
+  const daysInMonth = getDaysInMonth(monthKey);
+  if (frequency === 'MONTHLY') return 'Monthly Target';
+  if (frequency === 'BI_WEEKLY') {
+    if (slotKey === 'CYCLE_1') return '1st Half (1–15)';
+    if (slotKey === 'CYCLE_2') return `2nd Half (16–${daysInMonth})`;
+    return slotKey;
+  }
+  return slotKey;
+};
+
+export interface BrandEquityAuditSlot {
+  key: string;
+  def: BrandEquityTaskDef;
+  monthKey: string;
+  slotKey: string;
+  slotLabel: string;
+  isCompleted: boolean;
+  log?: BrandEquityCompletionLog;
+  completedDate?: string;
+  note?: string;
+  /** For DAILY tasks: counts & date breakdowns across the selected month */
+  dailyLoggedDates?: string[];
+  dailyMissedDates?: string[];
+  dailyExpectedCount?: number;
+}
+
+export interface BrandEquityMonthRecord {
+  id: string;
+  source: 'SCHEDULE_LOG' | 'BRAIN_CAMPUS_TASK';
+  def?: BrandEquityTaskDef;
+  title: string;
+  frequencyLabel: string;
+  slotLabel: string;
+  owner: string;
+  completedDate: string;
+  note?: string;
+  task?: Task;
+  log?: BrandEquityCompletionLog;
+}
+
+export interface BrandEquityMonthAudit {
+  monthKey: string;
+  monthLabel: string;
+  monthShortLabel: string;
+  slots: BrandEquityAuditSlot[];
+  completedSlots: BrandEquityAuditSlot[];
+  pendingSlots: BrandEquityAuditSlot[];
+  /** Every completed Brand Equity log + completed Brain Campus Brand Equity task in this month */
+  completedMonthRecords: BrandEquityMonthRecord[];
+  dailyLoggedCount: number;
+  dailyExpectedCount: number;
+  dailyMissedDates: string[];
+  totalTargets: number;
+  completedTargets: number;
+  pendingTargets: number;
+  completionPercent: number;
+}
+
+export const getBrandEquityMonthAudit = (
+  monthKey: string,
+  logs: BrandEquityCompletionLog[],
+  tasks: Task[],
+  todayStr = getLocalTodayDateStr()
+): BrandEquityMonthAudit => {
+  const safeLogs = Array.isArray(logs) ? logs : [];
+  const monthLogs = safeLogs.filter((l) => l && l.monthKey === monthKey);
+  const daysInMonth = getDaysInMonth(monthKey);
+  const currentMonthKey = getMonthKeyFromDateStr(todayStr);
+
+  // Determine how many days of the selected month have elapsed so far
+  let elapsedDays = daysInMonth;
+  if (monthKey > currentMonthKey) {
+    elapsedDays = 0;
+  } else if (monthKey === currentMonthKey) {
+    const dayNum = Number(todayStr.slice(8, 10)) || 1;
+    elapsedDays = Math.min(daysInMonth, Math.max(1, dayNum));
+  }
+
+  // Helper: check if a Brain Campus Task matching a BrandEquityTaskDef was completed in this month
+  const findCompletedTaskInMonth = (def: BrandEquityTaskDef): Task | undefined => {
+    const needle = def.title.toLowerCase();
+    return tasks.find((t) => {
+      if (!t || t.status !== 'COMPLETED') return false;
+      const doneDate = t.completionDate || t.dueDate || '';
+      if (!doneDate.startsWith(monthKey)) return false;
+      return (
+        t.id === def.taskId ||
+        (t.title.toLowerCase().includes('brand equity') &&
+          t.title.toLowerCase().includes(needle))
+      );
+    });
+  };
+
+  const slots: BrandEquityAuditSlot[] = [];
+  let dailyLoggedCount = 0;
+  let dailyExpectedCount = elapsedDays;
+  let dailyMissedDates: string[] = [];
+
+  for (const def of BRAND_EQUITY_TASKS) {
+    if (def.frequency === 'MONTHLY') {
+      const log = monthLogs.find((l) => l.taskDefId === def.id && l.slotKey === 'MONTHLY');
+      const doneTask = findCompletedTaskInMonth(def);
+      const isCompleted = Boolean(log || doneTask);
+      slots.push({
+        key: `${monthKey}_${def.id}_MONTHLY`,
+        def,
+        monthKey,
+        slotKey: 'MONTHLY',
+        slotLabel: 'Monthly Target',
+        isCompleted,
+        log,
+        completedDate: log?.completedDate || doneTask?.completionDate || doneTask?.dueDate,
+        note: log?.note || (doneTask ? `Completed in Tasks (${doneTask.id})` : undefined)
+      });
+    } else if (def.frequency === 'BI_WEEKLY') {
+      const doneTask = findCompletedTaskInMonth(def);
+      const doneDay = doneTask?.completionDate
+        ? Number(doneTask.completionDate.slice(8, 10))
+        : 0;
+      for (const cycleKey of ['CYCLE_1', 'CYCLE_2'] as const) {
+        const log = monthLogs.find((l) => l.taskDefId === def.id && l.slotKey === cycleKey);
+        const taskCoversCycle =
+          Boolean(doneTask) &&
+          ((cycleKey === 'CYCLE_1' && doneDay >= 1 && doneDay <= 15) ||
+            (cycleKey === 'CYCLE_2' && doneDay >= 16));
+        const isCompleted = Boolean(log || taskCoversCycle);
+        slots.push({
+          key: `${monthKey}_${def.id}_${cycleKey}`,
+          def,
+          monthKey,
+          slotKey: cycleKey,
+          slotLabel: getSlotLabel('BI_WEEKLY', cycleKey, monthKey),
+          isCompleted,
+          log,
+          completedDate:
+            log?.completedDate ||
+            (taskCoversCycle ? doneTask?.completionDate || doneTask?.dueDate : undefined),
+          note: log?.note || (taskCoversCycle && doneTask ? `Completed in Tasks (${doneTask.id})` : undefined)
+        });
+      }
+    } else {
+      // DAILY (LinkedIn post and repost)
+      const taskDayLogs = monthLogs
+        .filter((l) => l.taskDefId === def.id)
+        .sort((a, b) => b.slotKey.localeCompare(a.slotKey));
+      const loggedSet = new Set(taskDayLogs.map((l) => l.slotKey));
+      const allElapsedDates: string[] = [];
+      for (let d = 1; d <= elapsedDays; d++) {
+        allElapsedDates.push(`${monthKey}-${String(d).padStart(2, '0')}`);
+      }
+      const missed = allElapsedDates.filter((d) => !loggedSet.has(d));
+      const loggedDates = Array.from(loggedSet).sort((a, b) => b.localeCompare(a));
+
+      dailyLoggedCount = loggedDates.length;
+      dailyExpectedCount = elapsedDays;
+      dailyMissedDates = missed;
+
+      // Completed for the selected month if at least 1 day elapsed and all elapsed days are logged
+      const isCompleted = elapsedDays > 0 && missed.length === 0;
+      const latestLog = taskDayLogs[0];
+      slots.push({
+        key: `${monthKey}_${def.id}_DAILY`,
+        def,
+        monthKey,
+        slotKey: todayStr.startsWith(monthKey) ? todayStr : `${monthKey}-01`,
+        slotLabel:
+          elapsedDays > 0
+            ? `${loggedDates.length}/${elapsedDays} days logged`
+            : `${loggedDates.length} days logged`,
+        isCompleted,
+        log: latestLog,
+        completedDate: latestLog?.completedDate,
+        note: latestLog?.note,
+        dailyLoggedDates: loggedDates,
+        dailyMissedDates: missed,
+        dailyExpectedCount: elapsedDays
+      });
+    }
+  }
+
+  const completedSlots = slots.filter((s) => s.isCompleted);
+  const pendingSlots = slots.filter((s) => !s.isCompleted);
+
+  // Build unified list of ALL completed data under the selected month (e.g. Dec 2026)
+  const completedMonthRecords: BrandEquityMonthRecord[] = [];
+  const seenTaskIds = new Set<string>();
+
+  for (const log of monthLogs) {
+    const def = BRAND_EQUITY_TASKS.find((t) => t.id === log.taskDefId);
+    completedMonthRecords.push({
+      id: log.id,
+      source: 'SCHEDULE_LOG',
+      def,
+      title: def ? def.title : log.taskDefId,
+      frequencyLabel: def ? BRAND_EQUITY_FREQUENCY_META[def.frequency].shortLabel : 'Schedule',
+      slotLabel: def ? getSlotLabel(def.frequency, log.slotKey, monthKey) : log.slotKey,
+      owner: def?.owner || 'Brand Equity',
+      completedDate: log.completedDate || log.completedAtIso.slice(0, 10),
+      note: log.note,
+      log
+    });
+  }
+
+  // Also pull in any completed Brain Campus / Brand Equity tasks whose completionDate falls in this month
+  for (const task of tasks) {
+    if (!task || task.status !== 'COMPLETED') continue;
+    const doneDate = task.completionDate || task.dueDate || '';
+    if (!doneDate.startsWith(monthKey)) continue;
+    const isBrandTask =
+      task.id.startsWith('TSK_BRAND_') ||
+      task.title.toLowerCase().includes('brand equity') ||
+      task.category === 'INNOVATION_HUB';
+    if (!isBrandTask || seenTaskIds.has(task.id)) continue;
+    seenTaskIds.add(task.id);
+    const matchingDef = BRAND_EQUITY_TASKS.find(
+      (d) => d.taskId === task.id || task.title.toLowerCase().includes(d.title.toLowerCase())
+    );
+    completedMonthRecords.push({
+      id: `TASK_REC_${task.id}`,
+      source: 'BRAIN_CAMPUS_TASK',
+      def: matchingDef,
+      title: task.title.replace(/^\[Brand Equity\]\s*/i, ''),
+      frequencyLabel: matchingDef
+        ? BRAND_EQUITY_FREQUENCY_META[matchingDef.frequency].shortLabel
+        : 'Brain Campus Task',
+      slotLabel: task.subcategory || 'Task',
+      owner: task.assignedTo || matchingDef?.owner || 'Brain Campus',
+      completedDate: doneDate,
+      note: task.notes && task.notes.length > 0 ? task.notes[0] : task.description?.split('\n')[0],
+      task
+    });
+  }
+
+  completedMonthRecords.sort((a, b) => b.completedDate.localeCompare(a.completedDate));
+
+  const totalTargets = slots.length;
+  const completedTargets = completedSlots.length;
+  const pendingTargets = pendingSlots.length;
+  const completionPercent =
+    totalTargets > 0 ? Math.round((completedTargets / totalTargets) * 100) : 0;
+
+  return {
+    monthKey,
+    monthLabel: formatMonthKeyLabel(monthKey),
+    monthShortLabel: formatMonthKeyShort(monthKey),
+    slots,
+    completedSlots,
+    pendingSlots,
+    completedMonthRecords,
+    dailyLoggedCount,
+    dailyExpectedCount,
+    dailyMissedDates,
+    totalTargets,
+    completedTargets,
+    pendingTargets,
+    completionPercent
+  };
+};
+

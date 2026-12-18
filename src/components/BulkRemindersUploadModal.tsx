@@ -23,6 +23,7 @@ import {
   generateSampleRemindersCsv,
   parseBulkRemindersText
 } from '../utils/reminderUtils';
+import { makeReminderDedupeSignature } from '../utils/academicScheduleEven2026_27';
 
 export interface BulkImportOptions {
   syncToGoogleCalendar: boolean;
@@ -76,6 +77,7 @@ export const BulkRemindersUploadModal: React.FC<BulkRemindersUploadModalProps> =
   const [popupMinutesBefore, setPopupMinutesBefore] = useState<number>(1440);
   const [sendEmailReminder, setSendEmailReminder] = useState<boolean>(false);
   const [syncToGoogleCalendar, setSyncToGoogleCalendar] = useState<boolean>(true);
+  const [dedupeRepeatedDates, setDedupeRepeatedDates] = useState<boolean>(true);
 
   const [rows, setRows] = useState<ParsedBulkReminderRow[]>([]);
   const [isImporting, setIsImporting] = useState(false);
@@ -205,18 +207,30 @@ export const BulkRemindersUploadModal: React.FC<BulkRemindersUploadModalProps> =
     setRows([]);
   };
 
-  const { validRows, invalidCount } = useMemo(() => {
+  const { validRows, invalidCount, duplicateInBatchCount } = useMemo(() => {
     const valid: ParsedBulkReminderRow[] = [];
+    const seen = new Set<string>();
     let invalid = 0;
+    let duplicateInBatch = 0;
     for (const r of rows) {
       if (!r.error && r.title.trim() && /^\d{4}-\d{2}-\d{2}$/.test(r.date)) {
+        const sig = makeReminderDedupeSignature(r.date, r.endDate, r.title);
+        if (dedupeRepeatedDates && seen.has(sig)) {
+          duplicateInBatch += 1;
+          continue;
+        }
+        seen.add(sig);
         valid.push(r);
       } else {
         invalid += 1;
       }
     }
-    return { validRows: valid, invalidCount: invalid };
-  }, [rows]);
+    return {
+      validRows: valid,
+      invalidCount: invalid,
+      duplicateInBatchCount: duplicateInBatch
+    };
+  }, [rows, dedupeRepeatedDates]);
 
   const handleConfirmImport = async () => {
     if (validRows.length === 0) {
@@ -687,6 +701,20 @@ export const BulkRemindersUploadModal: React.FC<BulkRemindersUploadModalProps> =
               />
               <span className="text-xs text-slate-600 dark:text-slate-400">
                 Include Google Calendar email alert alongside popup reminder
+              </span>
+            </label>
+
+            <label className="flex items-center gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                disabled={isImporting}
+                checked={dedupeRepeatedDates}
+                onChange={(e) => setDedupeRepeatedDates(e.target.checked)}
+                className="rounded border-slate-300 text-[#6C47FF] focus:ring-[#6C47FF]"
+              />
+              <span className="text-xs text-slate-600 dark:text-slate-400">
+                Automatically skip repeated dates &amp; duplicate events
+                {duplicateInBatchCount > 0 ? ` (${duplicateInBatchCount} duplicate row${duplicateInBatchCount === 1 ? '' : 's'} skipped)` : ''}
               </span>
             </label>
           </div>

@@ -25,7 +25,8 @@ import {
   SnoozedReminderItem,
   UnifiedNotificationLog,
   WhatsAppBirthdayConfig,
-  WhatsAppDeliveryLog
+  WhatsAppDeliveryLog,
+  BrandEquityCompletionLog
 } from './types';
 import { isLegacyDummyTask } from './data/initialTasks';
 import { 
@@ -37,7 +38,14 @@ import {
   getAllCategories,
   getCategoryLabel
 } from './utils/taskUtils';
-import { generateReminderNotifications } from './utils/reminderUtils';
+import { generateReminderNotifications, getLocalTodayDateStr } from './utils/reminderUtils';
+import {
+  BRAND_EQUITY_TASKS,
+  formatMonthKeyShort,
+  getSlotLabel,
+  makeBrandEquityLogId
+} from './utils/brandEquityReminders';
+import { makeReminderDedupeSignature } from './utils/academicScheduleEven2026_27';
 import {
   DEFAULT_WHATSAPP_BIRTHDAY_CONFIG,
   WhatsAppServerStatus,
@@ -129,7 +137,7 @@ import { DepartmentDashboardView } from './components/DepartmentDashboardView';
 import { InnovationHubView } from './components/InnovationHubView';
 import { FollowUpView } from './components/FollowUpView';
 import { CalendarView } from './components/CalendarView';
-import { ReportsView } from './components/ReportsView';
+import { ReportsView, ReportSubTab } from './components/ReportsView';
 import { TaskFormModal } from './components/TaskFormModal';
 import { TaskDetailModal } from './components/TaskDetailModal';
 import { NotificationDrawer } from './components/NotificationDrawer';
@@ -158,6 +166,7 @@ const WATER_LOGS_STORAGE_KEY = 'exec_portal_water_logs_v1';
 const DAILY_ROUTINES_STORAGE_KEY = 'exec_portal_daily_routines_v1';
 const HABIT_SETTINGS_STORAGE_KEY = 'exec_portal_habit_settings_v1';
 const WHATSAPP_BIRTHDAY_CONFIG_STORAGE_KEY = 'exec_portal_whatsapp_birthday_config_v1';
+const BRAND_EQUITY_LOGS_STORAGE_KEY = 'exec_portal_brand_equity_logs_v1';
 
 interface PendingSyncQueue {
   tasks: Record<string, Task>;
@@ -300,6 +309,17 @@ export default function App() {
     null
   );
 
+  const [brandEquityLogs, setBrandEquityLogs] = useState<BrandEquityCompletionLog[]>(() => {
+    try {
+      const cached = localStorage.getItem(BRAND_EQUITY_LOGS_STORAGE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+
   // 1c. Habit Tracker, Water Reminder, Daily Routine & Smart Notification State
   const [habits, setHabits] = useState<HabitItem[]>(() => {
     try {
@@ -394,6 +414,7 @@ export default function App() {
   const remindersRef = useRef<ReminderItem[]>(reminders);
   const personalSubTabsRef = useRef<PersonalSubTab[]>(personalSubTabs);
   const whatsappBirthdayConfigRef = useRef<WhatsAppBirthdayConfig>(whatsappBirthdayConfig);
+  const brandEquityLogsRef = useRef<BrandEquityCompletionLog[]>(brandEquityLogs);
   const momTemplateRef = useRef<MomTemplateConfig>(momTemplate);
   const assigneeDirectoryRef = useRef<AssigneeContact[]>(assigneeDirectory);
   const customCategoriesRef = useRef<CustomCategoryItem[]>(customCategories);
@@ -426,6 +447,13 @@ export default function App() {
       );
     } catch {}
   }, [whatsappBirthdayConfig]);
+
+  useEffect(() => {
+    brandEquityLogsRef.current = brandEquityLogs;
+    try {
+      localStorage.setItem(BRAND_EQUITY_LOGS_STORAGE_KEY, JSON.stringify(brandEquityLogs));
+    } catch {}
+  }, [brandEquityLogs]);
 
   useEffect(() => {
     momTemplateRef.current = momTemplate;
@@ -661,7 +689,8 @@ export default function App() {
       ...prefs,
       customCategories: prefs.customCategories ?? customCategoriesRef.current,
       personalSubTabs: prefs.personalSubTabs ?? personalSubTabsRef.current,
-      whatsappBirthdayConfig: prefs.whatsappBirthdayConfig ?? whatsappBirthdayConfigRef.current
+      whatsappBirthdayConfig: prefs.whatsappBirthdayConfig ?? whatsappBirthdayConfigRef.current,
+      brandEquityLogs: prefs.brandEquityLogs ?? brandEquityLogsRef.current
     };
     if (authUserRef.current) {
       try {
@@ -830,6 +859,7 @@ export default function App() {
     const localCustomCategoriesSnapshot = [...customCategoriesRef.current];
     const localPersonalSubTabsSnapshot = [...personalSubTabsRef.current];
     const localWhatsappConfigSnapshot = { ...whatsappBirthdayConfigRef.current };
+    const localBrandEquityLogsSnapshot = [...brandEquityLogsRef.current];
 
     // 1. Upsert user profile & auto-save any existing local data into Firebase once per sign-in
     const syncLocalDataToFirebaseOnce = async () => {
@@ -992,6 +1022,9 @@ export default function App() {
             if (fetchedPrefs.whatsappBirthdayConfig) {
               setWhatsappBirthdayConfig(normalizeWhatsAppConfig(fetchedPrefs.whatsappBirthdayConfig));
             }
+            if (Array.isArray(fetchedPrefs.brandEquityLogs)) {
+              setBrandEquityLogs(fetchedPrefs.brandEquityLogs);
+            }
           } else if (!prefsInitialized) {
             prefsInitialized = true;
             void saveAppPrefsToDb({
@@ -1000,7 +1033,8 @@ export default function App() {
               assigneeDirectory: localAssigneesSnapshot,
               customCategories: localCustomCategoriesSnapshot,
               personalSubTabs: localPersonalSubTabsSnapshot,
-              whatsappBirthdayConfig: localWhatsappConfigSnapshot
+              whatsappBirthdayConfig: localWhatsappConfigSnapshot,
+              brandEquityLogs: localBrandEquityLogsSnapshot
             }).catch(() => {});
           }
         },
@@ -1097,6 +1131,8 @@ export default function App() {
   // 2. Navigation & View State
   const [currentView, setCurrentView] = useState<ViewMode>('DASHBOARD');
   const [selectedCategory, setSelectedCategory] = useState<MainCategory | undefined>(undefined);
+  const [reportsInitialTab, setReportsInitialTab] = useState<ReportSubTab>('DONE_TASKS');
+  const [reportsBrandEquityMonth, setReportsBrandEquityMonth] = useState<string | undefined>(undefined);
 
   // 2b. Daily Working Live Timer State (persisted across tab switches & reloads)
   const [activeTimer, setActiveTimer] = useState<ActiveTimerState | null>(() => {
@@ -1180,9 +1216,78 @@ export default function App() {
 
   // Navigation Handlers
   const handleNavigateToView = (view: ViewMode) => {
+    if (view === 'REPORTS') {
+      setReportsInitialTab('DONE_TASKS');
+    }
     setCurrentView(view);
     setSelectedCategory(undefined);
     setIsSidebarOpen(false);
+  };
+
+  const handleOpenBrandEquityReport = (monthKey: string) => {
+    setReportsBrandEquityMonth(monthKey);
+    setReportsInitialTab('BRAND_EQUITY');
+    setCurrentView('REPORTS');
+    setSelectedCategory(undefined);
+    setIsSidebarOpen(false);
+  };
+
+  const handleToggleBrandEquityCompletion = async (params: {
+    taskDefId: string;
+    monthKey: string;
+    slotKey: string;
+    note?: string;
+    forceCompleted?: boolean;
+  }) => {
+    const { taskDefId, monthKey, slotKey, note, forceCompleted } = params;
+    const logId = makeBrandEquityLogId(monthKey, taskDefId, slotKey);
+    const existing = brandEquityLogsRef.current.find((l) => l.id === logId);
+    const def = BRAND_EQUITY_TASKS.find((d) => d.id === taskDefId);
+    const taskLabel = def ? def.title : taskDefId;
+    const monthShort = formatMonthKeyShort(monthKey);
+
+    const slotLabel = getSlotLabel(def?.frequency || 'MONTHLY', slotKey, monthKey);
+
+    let nextLogs: BrandEquityCompletionLog[];
+    let toastMessage: string;
+
+    if (existing && !forceCompleted) {
+      nextLogs = brandEquityLogsRef.current.filter((l) => l.id !== logId);
+      toastMessage = `Marked "${taskLabel}" (${slotLabel}) as not completed for ${monthShort}.`;
+    } else {
+      const todayStr = getLocalTodayDateStr();
+      const completedDate = /^\d{4}-\d{2}-\d{2}$/.test(slotKey)
+        ? slotKey
+        : todayStr.startsWith(monthKey)
+        ? todayStr
+        : `${monthKey}-01`;
+      const trimmedNote = note?.trim() ? note.trim().slice(0, 300) : existing?.note;
+      const nextEntry: BrandEquityCompletionLog = {
+        id: logId,
+        taskDefId,
+        monthKey,
+        slotKey,
+        completedDate,
+        completedAtIso: new Date().toISOString(),
+        ...(trimmedNote ? { note: trimmedNote } : {})
+      };
+      const withoutExisting = brandEquityLogsRef.current.filter((l) => l.id !== logId);
+      nextLogs = [nextEntry, ...withoutExisting].slice(0, 1000);
+      toastMessage = existing
+        ? `Updated completion note for "${taskLabel}" (${monthShort}).`
+        : `Completed "${taskLabel}" (${slotLabel}) under ${monthShort}!`;
+    }
+
+    brandEquityLogsRef.current = nextLogs;
+    setBrandEquityLogs(nextLogs);
+    await persistAppPrefsAuto({
+      isDarkMode,
+      activeTimer,
+      assigneeDirectory: assigneeDirectoryRef.current,
+      brandEquityLogs: nextLogs
+    });
+    setToastNotification({ type: 'success', message: toastMessage });
+    setTimeout(() => setToastNotification(null), 4000);
   };
 
   const handleNavigateToCategory = (category: MainCategory) => {
@@ -2742,11 +2847,34 @@ export default function App() {
     }
 
     const nowIso = new Date().toISOString();
-    const normalizedItems = items.map((item) => ({
-      ...item,
-      createdAt: item.createdAt || nowIso,
-      updatedAt: nowIso
-    }));
+    const existingBySig = new Map<string, ReminderItem>();
+    for (const r of remindersRef.current) {
+      existingBySig.set(makeReminderDedupeSignature(r.date, r.endDate, r.title), r);
+    }
+
+    const dedupedBySig = new Map<string, ReminderItem>();
+    for (const item of items) {
+      const sig = makeReminderDedupeSignature(item.date, item.endDate, item.title);
+      const existingMatch = existingBySig.get(sig);
+      const mergedItem: ReminderItem = existingMatch
+        ? {
+            ...item,
+            id: existingMatch.id,
+            googleCalendarEventId: item.googleCalendarEventId || existingMatch.googleCalendarEventId,
+            googleCalendarLink: item.googleCalendarLink || existingMatch.googleCalendarLink,
+            googleSyncedAt: item.googleSyncedAt || existingMatch.googleSyncedAt,
+            createdAt: existingMatch.createdAt || item.createdAt || nowIso,
+            updatedAt: nowIso
+          }
+        : {
+            ...item,
+            createdAt: item.createdAt || nowIso,
+            updatedAt: nowIso
+          };
+      dedupedBySig.set(sig, mergedItem);
+    }
+
+    const normalizedItems = Array.from(dedupedBySig.values());
 
     // Immediately show in UI
     setReminders((prev) => {
@@ -3583,6 +3711,7 @@ export default function App() {
           <InnovationHubView
             tasks={tasks}
             reminders={reminders}
+            brandEquityLogs={brandEquityLogs}
             onSelectTask={handleSelectTask}
             onUpdateStatus={handleUpdateStatus}
             onQuickAdd={handleQuickAdd}
@@ -3593,6 +3722,8 @@ export default function App() {
             onSaveReminder={handleSaveReminder}
             onDeleteReminder={handleDeleteReminder}
             onSyncReminderToGoogleCalendar={handleSyncReminderToGoogleCalendar}
+            onToggleBrandEquityCompletion={handleToggleBrandEquityCompletion}
+            onOpenBrandEquityReport={handleOpenBrandEquityReport}
             onShowToast={showToast}
           />
         );
@@ -3623,6 +3754,8 @@ export default function App() {
             onUpdateStatus={handleUpdateStatus}
             onQuickAddForDate={(dateStr) => handleQuickAdd(undefined, dateStr)}
             onOpenGoogleCalendarModal={() => setIsGoogleCalendarOpen(true)}
+            onBulkImportReminders={handleBulkImportReminders}
+            onShowToast={showToast}
             customCategories={customCategories}
           />
         );
@@ -3631,6 +3764,10 @@ export default function App() {
         return (
           <ReportsView 
             tasks={tasks}
+            brandEquityLogs={brandEquityLogs}
+            initialTab={reportsInitialTab}
+            initialBrandEquityMonth={reportsBrandEquityMonth}
+            onToggleBrandEquityCompletion={handleToggleBrandEquityCompletion}
             onSelectTask={handleSelectTask}
             onUpdateStatus={handleUpdateStatus}
             onQuickAdd={() => handleQuickAdd()}

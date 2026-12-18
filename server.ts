@@ -444,13 +444,13 @@ async function startServer() {
 
   const httpServer = http.createServer(app);
 
-  // Vite middleware for development
+  // Vite middleware for development (HMR & WS disabled to prevent WebSocket proxy errors in preview iframe)
   if (process.env.NODE_ENV !== 'production') {
-    const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: hmrDisabled ? false : { server: httpServer },
+        hmr: false,
+        ws: false,
       },
       appType: 'spa',
     });

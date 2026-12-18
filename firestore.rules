@@ -234,7 +234,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'ownerId', 'isDarkMode', 'activeTimer', 'assigneeDirectory',
           'customCategories', 'personalSubTabs', 'whatsappBirthdayConfig',
-          'createdAt', 'updatedAt'
+          'brandEquityLogs', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.ownerId) &&
         data.ownerId == userId &&
@@ -246,6 +246,7 @@ service cloud.firestore {
         isOptionalMapList(data, 'customCategories', 100) &&
         isOptionalMapList(data, 'personalSubTabs', 100) &&
         isOptionalMap(data, 'whatsappBirthdayConfig') &&
+        isOptionalMapList(data, 'brandEquityLogs', 1000) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -600,10 +601,12 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['personalSubTabs', 'updatedAt']) ||
           // Action 6: WhatsApp Birthday Automation settings update
           incoming().diff(existing()).affectedKeys().hasOnly(['whatsappBirthdayConfig', 'updatedAt']) ||
-          // Action 7: Combined preferences update
+          // Action 7: Brand Equity Monthly Completion Logs update
+          incoming().diff(existing()).affectedKeys().hasOnly(['brandEquityLogs', 'updatedAt']) ||
+          // Action 8: Combined preferences update
           incoming().diff(existing()).affectedKeys().hasOnly([
             'isDarkMode', 'activeTimer', 'assigneeDirectory', 'customCategories',
-            'personalSubTabs', 'whatsappBirthdayConfig', 'updatedAt'
+            'personalSubTabs', 'whatsappBirthdayConfig', 'brandEquityLogs', 'updatedAt'
           ])
         );
       allow delete: if isValidId(userId) && isOwner(userId);

@@ -26,6 +26,10 @@ import { Task, TaskStatus, MainCategory, CustomCategoryItem, HabitItem, HabitLog
 import { getTodayFormatted, getPriorityBadgeStyle, getPriorityCardStyle, getAllCategories } from '../utils/taskUtils';
 import { isHabitScheduledForDate } from '../utils/habitUtils';
 import { doesReminderOccurOnDate, REMINDER_RECURRENCE_SHORT_LABELS } from '../utils/reminderUtils';
+import { AcademicScheduleModal } from './AcademicScheduleModal';
+import { BulkImportOptions, BulkImportResult } from './BulkRemindersUploadModal';
+import { COMBINED_EVEN_SEM_2026_27_DATES } from '../utils/academicScheduleEven2026_27';
+import { googleSignInForCalendar, getCachedAccessToken } from '../lib/googleCalendar';
 
 interface CalendarViewProps {
   tasks?: Task[];
@@ -40,6 +44,11 @@ interface CalendarViewProps {
   onUpdateStatus?: (taskId: string, newStatus: TaskStatus) => void;
   onQuickAddForDate?: (dateStr: string) => void;
   onOpenGoogleCalendarModal?: () => void;
+  onBulkImportReminders?: (
+    items: ReminderItem[],
+    options: BulkImportOptions
+  ) => Promise<BulkImportResult>;
+  onShowToast?: (message: string, type: 'success' | 'info' | 'error') => void;
   customCategories?: CustomCategoryItem[];
 }
 
@@ -56,6 +65,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   onUpdateStatus,
   onQuickAddForDate,
   onOpenGoogleCalendarModal,
+  onBulkImportReminders,
+  onShowToast,
   customCategories = []
 }) => {
   const allCategories = getAllCategories(customCategories);
@@ -69,6 +80,19 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<MainCategory | 'ALL'>('ALL');
   const [filterMode, setFilterMode] = useState<'SELECTED_DATE' | 'ALL_MONTH'>('SELECTED_DATE');
+  const [isAcademicModalOpen, setIsAcademicModalOpen] = useState(false);
+
+  const ensureGoogleToken = async (): Promise<string | null> => {
+    const cached = getCachedAccessToken();
+    if (cached) return cached;
+    try {
+      const res = await googleSignInForCalendar();
+      return res?.accessToken || null;
+    } catch (err: any) {
+      onShowToast?.(err?.message || 'Google Calendar sign-in was cancelled.', 'error');
+      return null;
+    }
+  };
 
   // Month navigation
   const handlePrev = () => {
@@ -187,13 +211,19 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     });
   };
 
-  // Get reminders occurring on any day of the currently displayed month
+  // Get reminders occurring on any day of the currently displayed month (multi-day spans listed once)
   const getRemindersForCurrentMonth = (): Array<{ reminder: ReminderItem; dateStr: string }> => {
     const matches: Array<{ reminder: ReminderItem; dateStr: string }> = [];
+    const seenSpanOrOneTimeIds = new Set<string>();
     for (let d = 1; d <= daysInMonth; d++) {
       const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
       const dayItems = getRemindersForDate(dateStr);
       for (const rem of dayItems) {
+        const hasSpan = Boolean(rem.endDate && rem.endDate > rem.date);
+        if (hasSpan || !rem.recurrence || rem.recurrence === 'NONE') {
+          if (seenSpanOrOneTimeIds.has(rem.id)) continue;
+          seenSpanOrOneTimeIds.add(rem.id);
+        }
         matches.push({ reminder: rem, dateStr });
       }
     }
@@ -251,6 +281,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onBulkImportReminders && (
+            <button
+              onClick={() => setIsAcademicModalOpen(true)}
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm flex items-center gap-1.5 transition-all cursor-pointer"
+            >
+              <CalendarCheck className="w-4 h-4" />
+              <span>Even Sem 2026–27 Dates ({COMBINED_EVEN_SEM_2026_27_DATES.length})</span>
+            </button>
+          )}
+
           {onOpenGoogleCalendarModal && (
             <button
               onClick={onOpenGoogleCalendarModal}
@@ -633,7 +673,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           )}
                         </div>
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 tabular-nums">
-                          <span>{dateStr}</span>
+                          <span>
+                            {reminder.endDate && reminder.endDate > reminder.date
+                              ? `${reminder.date} → ${reminder.endDate}`
+                              : dateStr}
+                          </span>
                           <span>·</span>
                           <span className="font-medium">
                             {REMINDER_RECURRENCE_SHORT_LABELS[reminder.recurrence] || reminder.recurrence}
@@ -763,6 +807,18 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         </div>
 
       </div>
+
+      {onBulkImportReminders && (
+        <AcademicScheduleModal
+          isOpen={isAcademicModalOpen}
+          onClose={() => setIsAcademicModalOpen(false)}
+          existingReminders={safeReminders}
+          googleToken={getCachedAccessToken()}
+          onEnsureGoogleToken={ensureGoogleToken}
+          onImportReminders={onBulkImportReminders}
+          onShowToast={onShowToast || (() => {})}
+        />
+      )}
 
     </div>
   );

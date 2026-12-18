@@ -53,7 +53,8 @@ import {
   HabitScheduleType,
   HabitStatus,
   HabitLogStatus,
-  WhatsAppBirthdayConfig
+  WhatsAppBirthdayConfig,
+  BrandEquityCompletionLog
 } from '../types';
 
 // ============================================================================
@@ -212,6 +213,7 @@ export interface AppPrefsRecord {
   customCategories?: CustomCategoryItem[];
   personalSubTabs?: PersonalSubTab[];
   whatsappBirthdayConfig?: WhatsAppBirthdayConfig;
+  brandEquityLogs?: BrandEquityCompletionLog[];
   updatedAt?: string;
 }
 
@@ -629,6 +631,30 @@ const buildAppPrefsPayload = (
       deliveryLogs: safeLogs,
       updatedAt: new Date().toISOString()
     };
+  }
+
+  if (Array.isArray(prefs.brandEquityLogs)) {
+    payload.brandEquityLogs = prefs.brandEquityLogs
+      .filter(
+        (l) =>
+          l &&
+          typeof l === 'object' &&
+          typeof l.id === 'string' &&
+          typeof l.taskDefId === 'string' &&
+          typeof l.monthKey === 'string'
+      )
+      .slice(0, 1000)
+      .map((l) => ({
+        id: sanitizeId(l.id, 'BELOG'),
+        taskDefId: clampStr(l.taskDefId, 128),
+        monthKey: clampStr(l.monthKey, 16),
+        slotKey: clampStr(l.slotKey, 32, 'MONTHLY'),
+        completedDate: clampStr(l.completedDate, 32),
+        completedAtIso: clampStr(l.completedAtIso, 64, new Date().toISOString()),
+        ...(typeof l.note === 'string' && l.note.trim()
+          ? { note: clampStr(l.note.trim(), 500) }
+          : {})
+      }));
   }
 
   if (!forUpdate) {
