@@ -50,6 +50,8 @@ import {
   BRAND_EQUITY_TASKS,
   formatMonthKeyShort,
   getSlotLabel,
+  isBrainCampusReminder,
+  isBrainCampusTask,
   makeBrandEquityLogId
 } from './utils/brandEquityReminders';
 import { makeReminderDedupeSignature } from './utils/academicScheduleEven2026_27';
@@ -1250,10 +1252,15 @@ export default function App() {
     const logId = makeBrandEquityLogId(monthKey, taskDefId, slotKey);
     const existing = brandEquityLogsRef.current.find((l) => l.id === logId);
     const def = BRAND_EQUITY_TASKS.find((d) => d.id === taskDefId);
-    const taskLabel = def ? def.title : taskDefId;
+    const customTask = !def ? tasks.find((t) => t.id === taskDefId) : undefined;
+    const taskLabel = def
+      ? def.title
+      : customTask
+      ? customTask.title.replace(/^\[Brand Equity\]\s*/i, '')
+      : taskDefId;
     const monthShort = formatMonthKeyShort(monthKey);
 
-    const slotLabel = getSlotLabel(def?.frequency || 'MONTHLY', slotKey, monthKey);
+    const slotLabel = def ? getSlotLabel(def.frequency, slotKey, monthKey) : 'Monthly Repeat';
 
     let nextLogs: BrandEquityCompletionLog[];
     let toastMessage: string;
@@ -1294,6 +1301,24 @@ export default function App() {
       brandEquityLogs: nextLogs
     });
     setToastNotification({ type: 'success', message: toastMessage });
+    setTimeout(() => setToastNotification(null), 4000);
+  };
+
+  const handleResetBrandEquityMonth = async (monthKey: string) => {
+    const monthShort = formatMonthKeyShort(monthKey);
+    const nextLogs = brandEquityLogsRef.current.filter((l) => l.monthKey !== monthKey);
+    brandEquityLogsRef.current = nextLogs;
+    setBrandEquityLogs(nextLogs);
+    await persistAppPrefsAuto({
+      isDarkMode,
+      activeTimer,
+      assigneeDirectory: assigneeDirectoryRef.current,
+      brandEquityLogs: nextLogs
+    });
+    setToastNotification({
+      type: 'info',
+      message: `Reset all Brain Campus completions for ${monthShort}. Tasks are ready fresh again.`
+    });
     setTimeout(() => setToastNotification(null), 4000);
   };
 
@@ -3881,8 +3906,8 @@ export default function App() {
       case 'DASHBOARD':
         return (
           <DashboardView
-            tasks={tasks}
-            reminders={reminders}
+            tasks={tasks.filter(t => !isBrainCampusTask(t))}
+            reminders={reminders.filter(r => !isBrainCampusReminder(r))}
             searchQuery={searchQuery}
             activeTimer={activeTimer}
             onStartTimer={handleStartTimer}
@@ -3985,6 +4010,7 @@ export default function App() {
             onDeleteReminder={handleDeleteReminder}
             onSyncReminderToGoogleCalendar={handleSyncReminderToGoogleCalendar}
             onToggleBrandEquityCompletion={handleToggleBrandEquityCompletion}
+            onResetBrandEquityMonth={handleResetBrandEquityMonth}
             onOpenBrandEquityReport={handleOpenBrandEquityReport}
             onShowToast={showToast}
           />
@@ -4040,7 +4066,7 @@ export default function App() {
       case 'TOP_PRIORITY':
         return (
           <MyTasksView
-            tasks={tasks}
+            tasks={tasks.filter(t => !isBrainCampusTask(t))}
             onSelectTask={handleSelectTask}
             onUpdateStatus={handleUpdateStatus}
             onUpdateCategory={handleUpdateCategory}
@@ -4107,8 +4133,8 @@ export default function App() {
       default:
         return (
           <MyTasksView
-            tasks={tasks}
-            reminders={reminders}
+            tasks={tasks.filter(t => !isBrainCampusTask(t))}
+            reminders={reminders.filter(r => !isBrainCampusReminder(r))}
             onSelectTask={handleSelectTask}
             onUpdateStatus={handleUpdateStatus}
             onToggleCompleteReminder={handleToggleCompleteReminder}
@@ -4243,7 +4269,7 @@ export default function App() {
       {/* Right Pastel Schedule & Live Daily Working Column (xl screens) */}
       {isRightPanelOpen && (
         <RightSchedulePanel
-          tasks={tasks}
+          tasks={tasks.filter(t => !isBrainCampusTask(t))}
           unreadNotificationCount={notifications.length}
           activeTimer={activeTimer}
           onOpenNotifications={() => setIsNotificationOpen(true)}

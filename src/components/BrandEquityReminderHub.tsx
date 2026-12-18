@@ -70,6 +70,8 @@ interface BrandEquityReminderHubProps {
     googleToken?: string
   ) => Promise<boolean>;
   onShowToast: (message: string, type: 'success' | 'info' | 'error') => void;
+  selectedMonth?: string;
+  onSelectedMonthChange?: (monthKey: string) => void;
 }
 
 type FrequencyTab = 'ALL' | BrandEquityFrequency;
@@ -86,12 +88,23 @@ export const BrandEquityReminderHub: React.FC<BrandEquityReminderHubProps> = ({
   onSaveReminder,
   onDeleteReminder,
   onSyncReminderToGoogleCalendar,
-  onShowToast
+  onShowToast,
+  selectedMonth: controlledMonth,
+  onSelectedMonthChange
 }) => {
   const todayStr = getLocalTodayDateStr();
-  const [selectedMonth, setSelectedMonth] = useState<string>(() =>
+  const [internalMonth, setInternalMonth] = useState<string>(() =>
     getMonthKeyFromDateStr(todayStr)
   );
+  const selectedMonth = controlledMonth || internalMonth;
+  const setSelectedMonth = (next: string | ((prev: string) => string)) => {
+    const resolved = typeof next === 'function' ? next(selectedMonth) : next;
+    if (onSelectedMonthChange) {
+      onSelectedMonthChange(resolved);
+    } else {
+      setInternalMonth(resolved);
+    }
+  };
   const [activeFreq, setActiveFreq] = useState<FrequencyTab>('ALL');
   const [syncWithGoogle, setSyncWithGoogle] = useState(false);
   const [addingTaskId, setAddingTaskId] = useState<string | null>(null);

@@ -511,7 +511,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
       setRelatedOrganization('');
       setRelatedEvent('');
       setNotesList([]);
-      setRecurrence('NONE');
+      setRecurrence(currentPreset === 'INNOVATION_HUB' ? 'MONTHLY' : 'NONE');
     }
   }, [currentTask, isOpen, currentPreset, defaultDueDate, allTasksList]);
 
@@ -529,6 +529,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
     }
     if (typedCat === 'TOP_PRIORITY') setPriority('CRITICAL');
     if (typedCat === 'FOLLOW_UPS') setFollowUpRequired(true);
+    if (typedCat === 'INNOVATION_HUB') setRecurrence('MONTHLY');
   };
 
   const handleSaveNewCategory = async () => {

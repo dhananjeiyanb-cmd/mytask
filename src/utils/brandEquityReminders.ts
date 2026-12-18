@@ -152,6 +152,37 @@ export const isBrandEquityReminderId = (id?: string): boolean => {
   return Boolean(id && id.startsWith('REM_BRAND_'));
 };
 
+export const isBrainCampusTask = (task?: Task | null): boolean => {
+  if (!task) return false;
+  if (task.category === 'INNOVATION_HUB') return true;
+  if (task.id && task.id.startsWith('TSK_BRAND_')) return true;
+  if (task.innovation) return true;
+  const titleLower = (task.title || '').toLowerCase();
+  return titleLower.includes('[brand equity]') || titleLower.includes('brain campus');
+};
+
+export const isBrainCampusReminder = (reminder?: ReminderItem | null): boolean => {
+  if (!reminder) return false;
+  if (isBrandEquityReminderId(reminder.id)) return true;
+  const titleLower = (reminder.title || '').toLowerCase();
+  return titleLower.includes('[brand equity]') || titleLower.includes('brain campus');
+};
+
+export const doesTaskMatchBrandEquityDef = (task: Task): BrandEquityTaskDef | undefined => {
+  const titleLower = (task.title || '').toLowerCase();
+  return BRAND_EQUITY_TASKS.find(
+    (d) =>
+      d.taskId === task.id ||
+      (titleLower.includes('brand equity') && titleLower.includes(d.title.toLowerCase()))
+  );
+};
+
+export const getCustomBrainCampusTasks = (tasks: Task[]): Task[] => {
+  return (tasks || []).filter(
+    (t) => t && !t.isArchived && isBrainCampusTask(t) && !doesTaskMatchBrandEquityDef(t)
+  );
+};
+
 export const computeAnchorDateForBrandTask = (
   task: BrandEquityTaskDef,
   todayStr = getLocalTodayDateStr()
@@ -329,6 +360,9 @@ export interface BrandEquityAuditSlot {
   dailyLoggedDates?: string[];
   dailyMissedDates?: string[];
   dailyExpectedCount?: number;
+  /** Present when this slot represents a custom monthly Brain Campus task */
+  isCustomTask?: boolean;
+  task?: Task;
 }
 
 export interface BrandEquityMonthRecord {
@@ -485,6 +519,45 @@ export const getBrandEquityMonthAudit = (
     }
   }
 
+  // Also include custom Brain Campus tasks as monthly repeated tasks that reset each month
+  const customBrainCampusTasks = getCustomBrainCampusTasks(tasks);
+  for (const task of customBrainCampusTasks) {
+    const log = monthLogs.find((l) => l.taskDefId === task.id && l.slotKey === 'MONTHLY');
+    const doneInMonthViaTask =
+      task.status === 'COMPLETED' &&
+      Boolean((task.completionDate || task.dueDate || '').startsWith(monthKey));
+    const isCompleted = Boolean(log || doneInMonthViaTask);
+    const customDef: BrandEquityTaskDef = {
+      id: task.id,
+      taskId: task.id,
+      title: task.title.replace(/^\[Brand Equity\]\s*/i, ''),
+      deadlineText: 'Repeats every month',
+      owner: task.assignedTo || 'Brain Campus',
+      frequency: 'MONTHLY',
+      recurrence: 'MONTHLY',
+      taskRecurrence: 'MONTHLY',
+      subcategory: task.subcategory || 'Innovation Events'
+    };
+
+    slots.push({
+      key: `${monthKey}_${task.id}_MONTHLY`,
+      def: customDef,
+      monthKey,
+      slotKey: 'MONTHLY',
+      slotLabel: 'Monthly Repeat',
+      isCompleted,
+      log,
+      completedDate:
+        log?.completedDate ||
+        (doneInMonthViaTask ? task.completionDate || task.dueDate : undefined),
+      note:
+        log?.note ||
+        (doneInMonthViaTask && task.notes && task.notes.length > 0 ? task.notes[0] : undefined),
+      isCustomTask: true,
+      task
+    });
+  }
+
   const completedSlots = slots.filter((s) => s.isCompleted);
   const pendingSlots = slots.filter((s) => !s.isCompleted);
 
@@ -494,16 +567,39 @@ export const getBrandEquityMonthAudit = (
 
   for (const log of monthLogs) {
     const def = BRAND_EQUITY_TASKS.find((t) => t.id === log.taskDefId);
+    const customTask = !def ? customBrainCampusTasks.find((t) => t.id === log.taskDefId) : undefined;
+    if (customTask) seenTaskIds.add(customTask.id);
     completedMonthRecords.push({
       id: log.id,
-      source: 'SCHEDULE_LOG',
-      def,
-      title: def ? def.title : log.taskDefId,
-      frequencyLabel: def ? BRAND_EQUITY_FREQUENCY_META[def.frequency].shortLabel : 'Schedule',
-      slotLabel: def ? getSlotLabel(def.frequency, log.slotKey, monthKey) : log.slotKey,
-      owner: def?.owner || 'Brand Equity',
+      source: def ? 'SCHEDULE_LOG' : 'BRAIN_CAMPUS_TASK',
+      def:
+        def ||
+        (customTask
+          ? {
+              id: customTask.id,
+              taskId: customTask.id,
+              title: customTask.title,
+              deadlineText: 'Repeats every month',
+              owner: customTask.assignedTo || 'Brain Campus',
+              frequency: 'MONTHLY',
+              recurrence: 'MONTHLY',
+              taskRecurrence: 'MONTHLY',
+              subcategory: customTask.subcategory || 'Innovation Events'
+            }
+          : undefined),
+      title: def
+        ? def.title
+        : customTask
+        ? customTask.title.replace(/^\[Brand Equity\]\s*/i, '')
+        : log.taskDefId,
+      frequencyLabel: def
+        ? BRAND_EQUITY_FREQUENCY_META[def.frequency].shortLabel
+        : 'Monthly Repeat',
+      slotLabel: def ? getSlotLabel(def.frequency, log.slotKey, monthKey) : 'Monthly Repeat',
+      owner: def?.owner || customTask?.assignedTo || 'Brain Campus',
       completedDate: log.completedDate || log.completedAtIso.slice(0, 10),
       note: log.note,
+      task: customTask,
       log
     });
   }
@@ -513,15 +609,9 @@ export const getBrandEquityMonthAudit = (
     if (!task || task.status !== 'COMPLETED') continue;
     const doneDate = task.completionDate || task.dueDate || '';
     if (!doneDate.startsWith(monthKey)) continue;
-    const isBrandTask =
-      task.id.startsWith('TSK_BRAND_') ||
-      task.title.toLowerCase().includes('brand equity') ||
-      task.category === 'INNOVATION_HUB';
-    if (!isBrandTask || seenTaskIds.has(task.id)) continue;
+    if (!isBrainCampusTask(task) || seenTaskIds.has(task.id)) continue;
     seenTaskIds.add(task.id);
-    const matchingDef = BRAND_EQUITY_TASKS.find(
-      (d) => d.taskId === task.id || task.title.toLowerCase().includes(d.title.toLowerCase())
-    );
+    const matchingDef = doesTaskMatchBrandEquityDef(task);
     completedMonthRecords.push({
       id: `TASK_REC_${task.id}`,
       source: 'BRAIN_CAMPUS_TASK',
@@ -529,7 +619,7 @@ export const getBrandEquityMonthAudit = (
       title: task.title.replace(/^\[Brand Equity\]\s*/i, ''),
       frequencyLabel: matchingDef
         ? BRAND_EQUITY_FREQUENCY_META[matchingDef.frequency].shortLabel
-        : 'Brain Campus Task',
+        : 'Monthly Repeat',
       slotLabel: task.subcategory || 'Task',
       owner: task.assignedTo || matchingDef?.owner || 'Brain Campus',
       completedDate: doneDate,
@@ -562,5 +652,65 @@ export const getBrandEquityMonthAudit = (
     pendingTargets,
     completionPercent
   };
+};
+
+export interface BrandEquityMonthlyOverviewRow {
+  monthKey: string;
+  monthLabel: string;
+  monthShortLabel: string;
+  totalTargets: number;
+  completedTargets: number;
+  pendingTargets: number;
+  completedRecordsCount: number;
+  completionPercent: number;
+  isCurrentMonth: boolean;
+}
+
+export const getBrandEquityMonthlyOverview = (
+  logs: BrandEquityCompletionLog[],
+  tasks: Task[],
+  centerMonthKey?: string,
+  todayStr = getLocalTodayDateStr()
+): BrandEquityMonthlyOverviewRow[] => {
+  const currentMonthKey = getMonthKeyFromDateStr(todayStr);
+  const anchor = centerMonthKey || currentMonthKey;
+  const monthKeys = new Set<string>();
+
+  // Rolling window around anchor: 2 previous months, anchor, and 2 upcoming months
+  for (let delta = -2; delta <= 2; delta++) {
+    monthKeys.add(shiftMonthKey(anchor, delta));
+  }
+  monthKeys.add(currentMonthKey);
+
+  // Also include every month that has saved logs or completed Brain Campus tasks
+  (logs || []).forEach((l) => {
+    if (l && /^\d{4}-\d{2}$/.test(l.monthKey)) {
+      monthKeys.add(l.monthKey);
+    }
+  });
+  (tasks || []).forEach((t) => {
+    if (!t || !isBrainCampusTask(t) || t.status !== 'COMPLETED') return;
+    const d = t.completionDate || t.dueDate || '';
+    if (/^\d{4}-\d{2}/.test(d)) {
+      monthKeys.add(d.slice(0, 7));
+    }
+  });
+
+  return Array.from(monthKeys)
+    .sort((a, b) => b.localeCompare(a))
+    .map((mk) => {
+      const audit = getBrandEquityMonthAudit(mk, logs, tasks, todayStr);
+      return {
+        monthKey: mk,
+        monthLabel: audit.monthLabel,
+        monthShortLabel: audit.monthShortLabel,
+        totalTargets: audit.totalTargets,
+        completedTargets: audit.completedTargets,
+        pendingTargets: audit.pendingTargets,
+        completedRecordsCount: audit.completedMonthRecords.length,
+        completionPercent: audit.completionPercent,
+        isCurrentMonth: mk === currentMonthKey
+      };
+    });
 };
 

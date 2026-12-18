@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { ViewMode, MainCategory, Task } from '../types';
 import { ActiveTimerState } from './DailyWorkingView';
+import { isBrainCampusTask } from '../utils/brandEquityReminders';
 
 interface SidebarProps {
   currentView: ViewMode;
@@ -69,7 +70,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
     count?: number;
     isRecording?: boolean;
   }> = [
-    { id: 'MY_TASKS', label: 'All Tasks', icon: Inbox, count: tasks.filter(t => !t.isArchived && t.status !== 'COMPLETED').length || undefined },
+    {
+      id: 'MY_TASKS',
+      label: 'All Tasks',
+      icon: Inbox,
+      count: tasks.filter(t => !t.isArchived && t.status !== 'COMPLETED' && !isBrainCampusTask(t)).length || undefined
+    },
     { id: 'DASHBOARD', label: 'Today Task', icon: Star },
     { id: 'HABIT_TRACKER', label: 'Habit Tracker', icon: Droplets, count: habitsCount || undefined },
     { id: 'DAILY_WORKING', label: 'Daily Working', icon: Clock, isRecording: Boolean(activeTimer) },
@@ -79,12 +85,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'REPORTS', label: 'Reports', icon: BarChart3 },
   ];
 
-  const workGroups: Array<{ id: ViewMode; label: string }> = [
+  const brainCampusCount = tasks.filter(t => !t.isArchived && isBrainCampusTask(t)).length;
+
+  const workGroups: Array<{ id: ViewMode; label: string; count?: number }> = [
     { id: 'TOP_PRIORITY', label: 'Top Priority' },
     { id: 'DEPARTMENT_WORK', label: 'Department Work' },
     { id: 'FOLLOW_UPS', label: 'Follow-ups' },
     { id: 'INSTITUTIONAL_WORK', label: 'Institutional Work' },
-    { id: 'INNOVATION_HUB', label: 'Brain Campus' },
+    { id: 'INNOVATION_HUB', label: 'Brain Campus', count: brainCampusCount || undefined },
   ];
 
   const personalGroups: Array<{ id: ViewMode; label: string }> = [
@@ -205,14 +213,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <button
                       key={item.id}
                       onClick={() => handleSelectView(item.id)}
-                      className={`w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-[13px] transition-colors cursor-pointer whitespace-nowrap ${
+                      className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg text-[13px] transition-colors cursor-pointer whitespace-nowrap ${
                         isActive
                           ? 'text-[#6C47FF] dark:text-indigo-300 font-semibold bg-white/80 dark:bg-slate-800/60'
                           : 'text-[#697086] dark:text-slate-400 hover:text-[#1A1D2B] dark:hover:text-slate-200 font-medium'
                       }`}
                     >
-                      <span className={`w-2.5 h-2.5 rounded-[3px] border shrink-0 ${isActive ? 'border-[#6C47FF] bg-[#6C47FF]' : 'border-slate-300 dark:border-slate-600'}`} />
-                      <span className="truncate">{item.label}</span>
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <span className={`w-2.5 h-2.5 rounded-[3px] border shrink-0 ${isActive ? 'border-[#6C47FF] bg-[#6C47FF]' : 'border-slate-300 dark:border-slate-600'}`} />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {item.count !== undefined && (
+                        <span className="text-[11px] font-semibold text-slate-400 dark:text-slate-500 tabular-nums">
+                          {item.count}
+                        </span>
+                      )}
                     </button>
                   );
                 })}

@@ -8,7 +8,8 @@ import {
   Clock,
   Copy,
   Download,
-  RotateCcw
+  RotateCcw,
+  Calendar
 } from 'lucide-react';
 import { BrandEquityCompletionLog, Task } from '../types';
 import {
@@ -17,6 +18,7 @@ import {
   COORDINATOR_ROLE,
   INSTITUTION_NAME,
   getBrandEquityMonthAudit,
+  getBrandEquityMonthlyOverview,
   getMonthKeyFromDateStr,
   shiftMonthKey
 } from '../utils/brandEquityReminders';
@@ -26,6 +28,8 @@ interface BrandEquityMonthlyReportProps {
   tasks: Task[];
   brandEquityLogs: BrandEquityCompletionLog[];
   initialMonthKey?: string;
+  selectedMonth?: string;
+  onSelectedMonthChange?: (monthKey: string) => void;
   onToggleBrandEquityCompletion?: (params: {
     taskDefId: string;
     monthKey: string;
@@ -43,26 +47,42 @@ export const BrandEquityMonthlyReport: React.FC<BrandEquityMonthlyReportProps> =
   tasks,
   brandEquityLogs,
   initialMonthKey,
+  selectedMonth: controlledMonth,
+  onSelectedMonthChange,
   onToggleBrandEquityCompletion,
   onSelectTask
 }) => {
   const todayStr = getLocalTodayDateStr();
-  const [selectedMonth, setSelectedMonth] = useState<string>(
+  const [internalMonth, setInternalMonth] = useState<string>(
     () => initialMonthKey || getMonthKeyFromDateStr(todayStr)
   );
+  const selectedMonth = controlledMonth || internalMonth;
+  const setSelectedMonth = (next: string | ((prev: string) => string)) => {
+    const resolved = typeof next === 'function' ? next(selectedMonth) : next;
+    if (onSelectedMonthChange) {
+      onSelectedMonthChange(resolved);
+    } else {
+      setInternalMonth(resolved);
+    }
+  };
   const [statusFilter, setStatusFilter] = useState<AuditStatusFilter>('ALL');
   const [freqFilter, setFreqFilter] = useState<AuditFreqFilter>('ALL');
   const [copiedSummary, setCopiedSummary] = useState(false);
 
   useEffect(() => {
-    if (initialMonthKey) {
-      setSelectedMonth(initialMonthKey);
+    if (initialMonthKey && !controlledMonth) {
+      setInternalMonth(initialMonthKey);
     }
-  }, [initialMonthKey]);
+  }, [initialMonthKey, controlledMonth]);
 
   const audit = useMemo(
     () => getBrandEquityMonthAudit(selectedMonth, brandEquityLogs, tasks, todayStr),
     [selectedMonth, brandEquityLogs, tasks, todayStr]
+  );
+
+  const monthlyOverview = useMemo(
+    () => getBrandEquityMonthlyOverview(brandEquityLogs, tasks, selectedMonth, todayStr),
+    [brandEquityLogs, tasks, selectedMonth, todayStr]
   );
 
   const filteredPendingSlots = useMemo(() => {
@@ -298,6 +318,99 @@ export const BrandEquityMonthlyReport: React.FC<BrandEquityMonthlyReportProps> =
         </div>
       </div>
 
+      {/* Month-wise Overview Comparison Table */}
+      <section className="rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900/50 overflow-hidden">
+        <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50/70 dark:bg-slate-900/80">
+          <div className="flex items-center gap-2">
+            <Calendar className="w-4 h-4 text-[#6C47FF] dark:text-indigo-400 shrink-0" />
+            <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+              Month-wise Report Overview
+            </h3>
+          </div>
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            Click any month to inspect completed &amp; pending tasks
+          </span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs text-slate-700 dark:text-slate-300">
+            <thead className="bg-slate-50 dark:bg-slate-800/70 text-slate-500 dark:text-slate-400 uppercase tracking-wider text-[10px] border-b border-slate-200 dark:border-slate-700">
+              <tr>
+                <th className="py-2.5 px-4">Month</th>
+                <th className="py-2.5 px-3">Completed</th>
+                <th className="py-2.5 px-3">Not Completed</th>
+                <th className="py-2.5 px-3">Records</th>
+                <th className="py-2.5 px-3 min-w-[140px]">Progress</th>
+                <th className="py-2.5 px-4 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800">
+              {monthlyOverview.map((row) => {
+                const isSelected = row.monthKey === selectedMonth;
+                return (
+                  <tr
+                    key={row.monthKey}
+                    onClick={() => setSelectedMonth(row.monthKey)}
+                    className={`cursor-pointer transition-colors ${
+                      isSelected
+                        ? 'bg-[#F4F2FF] dark:bg-indigo-950/35'
+                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                    }`}
+                  >
+                    <td className="py-2.5 px-4 font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                      <span>{row.monthLabel}</span>
+                      {row.isCurrentMonth && (
+                        <span className="ml-2 text-[10px] font-bold uppercase tracking-wide text-[#6C47FF] dark:text-indigo-400">
+                          Current
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                      {row.completedTargets}/{row.totalTargets}
+                    </td>
+                    <td className="py-2.5 px-3 font-semibold text-rose-600 dark:text-rose-400 tabular-nums">
+                      {row.pendingTargets}
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-600 dark:text-slate-300 tabular-nums">
+                      {row.completedRecordsCount}
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <div className="flex items-center gap-2">
+                        <div className="flex-1 h-2 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all ${
+                              row.completionPercent >= 100
+                                ? 'bg-emerald-500'
+                                : row.completionPercent >= 50
+                                ? 'bg-[#6C47FF]'
+                                : 'bg-amber-500'
+                            }`}
+                            style={{ width: `${Math.min(100, row.completionPercent)}%` }}
+                          />
+                        </div>
+                        <span className="text-[11px] font-bold tabular-nums w-9 text-right">
+                          {row.completionPercent}%
+                        </span>
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                      <span
+                        className={`text-[11px] font-semibold ${
+                          isSelected
+                            ? 'text-[#6C47FF] dark:text-indigo-300'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {isSelected ? 'Viewing' : 'View Month'}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       {/* Filters Row */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -405,30 +518,41 @@ export const BrandEquityMonthlyReport: React.FC<BrandEquityMonthlyReportProps> =
                       )}
                   </div>
 
-                  {onToggleBrandEquityCompletion && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void onToggleBrandEquityCompletion({
-                          taskDefId: slot.def.id,
-                          monthKey: selectedMonth,
-                          slotKey:
-                            slot.def.frequency === 'DAILY' &&
-                            slot.dailyMissedDates &&
-                            slot.dailyMissedDates.length > 0
-                              ? slot.dailyMissedDates[slot.dailyMissedDates.length - 1]
-                              : slot.slotKey,
-                          forceCompleted: true
-                        })
-                      }
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      {slot.def.frequency === 'DAILY'
-                        ? 'Mark Latest Day Done'
-                        : 'Mark Completed'}
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {slot.task && onSelectTask && (
+                      <button
+                        type="button"
+                        onClick={() => onSelectTask(slot.task!)}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-600 dark:text-slate-300 hover:border-[#6C47FF] hover:text-[#6C47FF] cursor-pointer whitespace-nowrap"
+                      >
+                        Open Task
+                      </button>
+                    )}
+                    {onToggleBrandEquityCompletion && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onToggleBrandEquityCompletion({
+                            taskDefId: slot.def.id,
+                            monthKey: selectedMonth,
+                            slotKey:
+                              slot.def.frequency === 'DAILY' &&
+                              slot.dailyMissedDates &&
+                              slot.dailyMissedDates.length > 0
+                                ? slot.dailyMissedDates[slot.dailyMissedDates.length - 1]
+                                : slot.slotKey,
+                            forceCompleted: true
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        {slot.def.frequency === 'DAILY'
+                          ? 'Mark Latest Day Done'
+                          : 'Mark Completed'}
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
