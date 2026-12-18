@@ -20,7 +20,8 @@ import {
   User,
   Star,
   Receipt,
-  MessageCircle
+  MessageCircle,
+  ArrowUpRight
 } from 'lucide-react';
 import {
   Task,
@@ -32,11 +33,13 @@ import {
   WhatsAppBirthdayConfig
 } from '../types';
 import {
+  findLinkedTaskForReminder,
   getLocalTodayDateStr,
   getNextBirthdayDate,
   getReminderOccurrenceInfo,
   formatReminderMonthDay,
   formatReminderFullDate,
+  isTaskEligibleReminder,
   REMINDER_RECURRENCE_SHORT_LABELS
 } from '../utils/reminderUtils';
 import {
@@ -70,6 +73,8 @@ interface PersonalWorkViewProps {
   ) => Promise<void>;
   onDeleteReminder: (reminderId: string) => Promise<void>;
   onToggleCompleteReminder: (reminder: ReminderItem) => Promise<void>;
+  onConvertReminderToTask?: (reminder: ReminderItem) => Promise<Task | undefined>;
+  onConvertReminderToFollowUp?: (reminder: ReminderItem) => Promise<Task | undefined>;
   onAssignReminderSubTab: (reminder: ReminderItem, subTabId: string) => Promise<void>;
   onSyncReminderToGoogleCalendar: (
     reminder: ReminderItem,
@@ -113,6 +118,8 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
   onSaveReminder,
   onDeleteReminder,
   onToggleCompleteReminder,
+  onConvertReminderToTask,
+  onConvertReminderToFollowUp,
   onAssignReminderSubTab,
   onSyncReminderToGoogleCalendar,
   whatsappConfig = DEFAULT_WHATSAPP_BIRTHDAY_CONFIG,
@@ -1196,6 +1203,51 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
                       )}
 
                       <div className="flex items-center gap-1.5 flex-wrap">
+                        {isTaskEligibleReminder(item) && (() => {
+                          const linkedTask = findLinkedTaskForReminder(tasks, item.id);
+                          const isFollowUp =
+                            Boolean(linkedTask && (linkedTask.category === 'FOLLOW_UPS' || linkedTask.followUpRequired));
+                          return (
+                            <>
+                              {linkedTask ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onSelectTask(linkedTask)}
+                                  className={`inline-flex items-center gap-1 px-2 py-1 min-h-[30px] rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                                    isFollowUp
+                                      ? 'border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300'
+                                      : 'border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/70 dark:bg-indigo-950/30 text-[#6C47FF] dark:text-indigo-300'
+                                  }`}
+                                >
+                                  <CheckSquare className="w-3.5 h-3.5" />
+                                  {isFollowUp ? 'In Follow-ups' : 'In Tasks'}
+                                </button>
+                              ) : (
+                                onConvertReminderToTask && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void onConvertReminderToTask(item)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 min-h-[30px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-[#6C47FF] hover:text-[#6C47FF] text-slate-700 dark:text-slate-200 text-xs font-medium cursor-pointer whitespace-nowrap"
+                                  >
+                                    <CheckSquare className="w-3.5 h-3.5" />
+                                    + Task
+                                  </button>
+                                )
+                              )}
+                              {!isFollowUp && onConvertReminderToFollowUp && (
+                                <button
+                                  type="button"
+                                  onClick={() => void onConvertReminderToFollowUp(item)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 min-h-[30px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-amber-500 hover:text-amber-700 dark:hover:text-amber-300 text-slate-700 dark:text-slate-200 text-xs font-medium cursor-pointer whitespace-nowrap"
+                                >
+                                  <ArrowUpRight className="w-3.5 h-3.5" />
+                                  Follow-up
+                                </button>
+                              )}
+                            </>
+                          );
+                        })()}
+
                         {(() => {
                           const effectiveWa = getEffectiveWhatsAppNumber(item);
                           const waMsg = renderWhatsAppMessageForReminder(item, whatsappConfig);
@@ -1225,13 +1277,13 @@ export const PersonalWorkView: React.FC<PersonalWorkViewProps> = ({
                                   : 'Open WhatsApp with message pre-filled — pick contact on your phone'
                               }
                               className={`inline-flex items-center gap-1 px-2.5 py-1 min-h-[30px] rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-                                effectiveWa || isBirthday
+                                effectiveWa || isBirthday || isSpecialDay
                                   ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                                   : 'border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40'
                               }`}
                             >
                               <MessageCircle className="w-3.5 h-3.5" />
-                              WhatsApp
+                              {isBirthday || isSpecialDay ? 'Wish on WhatsApp' : 'WhatsApp'}
                             </a>
                           );
                         })()}

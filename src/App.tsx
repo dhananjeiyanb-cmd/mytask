@@ -38,7 +38,14 @@ import {
   getAllCategories,
   getCategoryLabel
 } from './utils/taskUtils';
-import { generateReminderNotifications, getLocalTodayDateStr } from './utils/reminderUtils';
+import {
+  extractLinkedReminderId,
+  findLinkedTaskForReminder,
+  generateReminderNotifications,
+  getLocalTodayDateStr,
+  getReminderLinkedTag,
+  isTaskEligibleReminder
+} from './utils/reminderUtils';
 import {
   BRAND_EQUITY_TASKS,
   formatMonthKeyShort,
@@ -1384,7 +1391,8 @@ export default function App() {
         googleCalendarLink: taskData.googleCalendarLink,
         googleTaskId: taskData.googleTaskId,
         googleSyncEmail: taskData.googleSyncEmail,
-        personalSubTabId: taskData.personalSubTabId
+        personalSubTabId: taskData.personalSubTabId,
+        relatedEvent: taskData.relatedEvent
       };
 
       try {
@@ -1500,6 +1508,29 @@ export default function App() {
       await persistTaskAuto(updated);
     } catch (err: any) {
       console.error('Error updating task status in database:', err);
+    }
+
+    // Bidirectional completion sync if this task is linked to a Reminder
+    const linkedReminderId = extractLinkedReminderId(existing.relatedEvent);
+    if (linkedReminderId) {
+      const linkedReminder = remindersRef.current.find((r) => r.id === linkedReminderId);
+      const shouldBeCompleted = newStatus === 'COMPLETED';
+      if (linkedReminder && Boolean(linkedReminder.isCompleted) !== shouldBeCompleted) {
+        const syncedReminder: ReminderItem = {
+          ...linkedReminder,
+          isCompleted: shouldBeCompleted,
+          updatedAt: new Date().toISOString()
+        };
+        remindersRef.current = remindersRef.current.map((r) =>
+          r.id === syncedReminder.id ? syncedReminder : r
+        );
+        setReminders((prev) =>
+          prev.map((r) => (r.id === syncedReminder.id ? syncedReminder : r))
+        );
+        void persistReminderAuto(syncedReminder).catch((err) =>
+          console.error('Error syncing linked reminder completion:', err)
+        );
+      }
     }
   };
 
@@ -2982,16 +3013,239 @@ export default function App() {
   };
 
   const handleToggleCompleteReminder = async (reminder: ReminderItem) => {
+    const nextCompleted = !reminder.isCompleted;
     const updated: ReminderItem = {
       ...reminder,
-      isCompleted: !reminder.isCompleted,
+      isCompleted: nextCompleted,
       updatedAt: new Date().toISOString()
     };
+    remindersRef.current = remindersRef.current.map((r) => (r.id === updated.id ? updated : r));
     setReminders((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
     try {
       await persistReminderAuto(updated);
     } catch (err) {
       console.error('Error toggling reminder completion:', err);
+    }
+
+    // Bidirectional completion sync if a Task or Follow-up is linked to this Reminder
+    const linkedTask = findLinkedTaskForReminder(tasksRef.current, reminder.id);
+    if (linkedTask && (linkedTask.status === 'COMPLETED') !== nextCompleted) {
+      const nextStatus: TaskStatus = nextCompleted ? 'COMPLETED' : 'PENDING';
+      const updatedTask: Task = {
+        ...linkedTask,
+        status: nextStatus,
+        completionDate: nextCompleted ? getTodayFormatted() : undefined,
+        activityLogs: [
+          {
+            id: `act_${Date.now()}`,
+            action: 'Status Change',
+            description: `Synced ${nextCompleted ? 'completed' : 'reopened'} from linked reminder.`,
+            timestamp: new Date().toLocaleString()
+          },
+          ...(linkedTask.activityLogs || [])
+        ]
+      };
+      tasksRef.current = tasksRef.current.map((t) =>
+        t.id === updatedTask.id ? updatedTask : t
+      );
+      setTasks((prev) => prev.map((t) => (t.id === updatedTask.id ? updatedTask : t)));
+      if (selectedTask?.id === updatedTask.id) {
+        setSelectedTask(updatedTask);
+      }
+      void persistTaskAuto(updatedTask).catch((err) =>
+        console.error('Error syncing linked task completion:', err)
+      );
+    }
+  };
+
+  const mapReminderRecurrenceToTask = (
+    recurrence: ReminderItem['recurrence']
+  ): Task['recurrence'] => {
+    switch (recurrence) {
+      case 'DAILY':
+      case 'WEEKLY':
+      case 'MONTHLY':
+      case 'YEARLY':
+        return recurrence;
+      case 'BI_WEEKLY':
+      case 'BI_MONTHLY':
+      case 'QUARTERLY':
+      case 'HALF_YEARLY':
+        return 'CUSTOM';
+      case 'NONE':
+      default:
+        return 'NONE';
+    }
+  };
+
+  const handleConvertReminderToTask = async (
+    reminder: ReminderItem
+  ): Promise<Task | undefined> => {
+    if (!isTaskEligibleReminder(reminder)) {
+      showToast(
+        'Birthdays, Special Days & Bills stay out of Tasks (WhatsApp & Calendar only).',
+        'info'
+      );
+      return undefined;
+    }
+
+    const existing = findLinkedTaskForReminder(tasksRef.current, reminder.id);
+    if (existing) {
+      handleSelectTask(existing);
+      return existing;
+    }
+
+    const newId = allocateUniqueTaskId();
+    const dueDate = reminder.date || getTodayFormatted();
+    const scheduleDesc =
+      reminder.time && !reminder.allDay
+        ? `Reminder scheduled at ${reminder.time}`
+        : 'Created from Reminder';
+    const newTask: Task = {
+      id: newId,
+      title: reminder.title,
+      description: reminder.notes?.trim() || scheduleDesc,
+      category: reminder.personalSubTabId ? 'PERSONAL_WORK' : 'DEPARTMENT_WORK',
+      subcategory: 'General',
+      priority: 'MEDIUM',
+      status: reminder.isCompleted ? 'COMPLETED' : 'NEW',
+      createdDate: getTodayFormatted(),
+      dueDate,
+      reminderDate: reminder.date || undefined,
+      completionDate: reminder.isCompleted ? getTodayFormatted() : undefined,
+      relatedEvent: getReminderLinkedTag(reminder.id),
+      personalSubTabId: reminder.personalSubTabId,
+      estimatedTimeHours: 1,
+      isArchived: false,
+      recurrence: mapReminderRecurrenceToTask(reminder.recurrence),
+      notes: reminder.notes?.trim() ? [reminder.notes.trim()] : [],
+      activityLogs: [
+        {
+          id: `act_${Date.now()}`,
+          action: 'Created',
+          description: `Added to Tasks from reminder "${reminder.title}".`,
+          timestamp: new Date().toLocaleString()
+        }
+      ]
+    };
+
+    tasksRef.current = [newTask, ...tasksRef.current];
+    setTasks((prev) => [newTask, ...prev.filter((t) => t.id !== newTask.id)]);
+    try {
+      await persistTaskAuto(newTask);
+      showToast(`Added "${newTask.title}" to Tasks (${newTask.id})!`, 'success');
+      return newTask;
+    } catch (err: any) {
+      console.error('Error converting reminder to task:', err);
+      showToast('Added locally — will retry database sync automatically.', 'info');
+      return newTask;
+    }
+  };
+
+  const handleConvertReminderToFollowUp = async (
+    reminder: ReminderItem
+  ): Promise<Task | undefined> => {
+    if (!isTaskEligibleReminder(reminder)) {
+      showToast(
+        'Birthdays & Special Days are WhatsApp message only — only Reminders move to Follow-ups.',
+        'info'
+      );
+      return undefined;
+    }
+
+    const followUpDate = reminder.date || getTodayFormatted();
+    const waNum = getEffectiveWhatsAppNumber(reminder);
+    const contactPayload = {
+      personName: reminder.relation || reminder.personName || reminder.title,
+      ...(waNum ? { phone: waNum } : {}),
+      contactType: (waNum ? 'WhatsApp' : 'Phone') as 'WhatsApp' | 'Phone',
+      lastContactedDate: getTodayFormatted(),
+      nextFollowUpDate: followUpDate,
+      notes: reminder.notes?.trim() || reminder.title,
+      status: (reminder.isCompleted ? 'Resolved' : 'Pending') as 'Resolved' | 'Pending'
+    };
+
+    const existing = findLinkedTaskForReminder(tasksRef.current, reminder.id);
+    if (existing) {
+      if (existing.category === 'FOLLOW_UPS' || existing.followUpRequired) {
+        handleSelectTask(existing);
+        return existing;
+      }
+      const upgraded: Task = {
+        ...existing,
+        category: 'FOLLOW_UPS',
+        subcategory: 'Faculty Follow-up',
+        followUpRequired: true,
+        followUpDate,
+        contact: existing.contact || contactPayload,
+        activityLogs: [
+          {
+            id: `act_${Date.now()}`,
+            action: 'Follow-up Logged',
+            description: `Moved reminder task "${existing.title}" to Follow-ups.`,
+            timestamp: new Date().toLocaleString()
+          },
+          ...(existing.activityLogs || [])
+        ]
+      };
+      tasksRef.current = tasksRef.current.map((t) =>
+        t.id === upgraded.id ? upgraded : t
+      );
+      setTasks((prev) => prev.map((t) => (t.id === upgraded.id ? upgraded : t)));
+      if (selectedTask?.id === upgraded.id) {
+        setSelectedTask(upgraded);
+      }
+      try {
+        await persistTaskAuto(upgraded);
+        showToast(`Moved "${upgraded.title}" to Follow-ups!`, 'success');
+      } catch (err) {
+        console.error('Error upgrading reminder task to follow-up:', err);
+      }
+      return upgraded;
+    }
+
+    const newId = allocateUniqueTaskId();
+    const newFollowUp: Task = {
+      id: newId,
+      title: reminder.title,
+      description: reminder.notes?.trim() || `Follow-up from Reminder (${followUpDate})`,
+      category: 'FOLLOW_UPS',
+      subcategory: 'Faculty Follow-up',
+      priority: 'HIGH',
+      status: reminder.isCompleted ? 'COMPLETED' : 'PENDING',
+      createdDate: getTodayFormatted(),
+      dueDate: followUpDate,
+      reminderDate: reminder.date || undefined,
+      completionDate: reminder.isCompleted ? getTodayFormatted() : undefined,
+      followUpRequired: true,
+      followUpDate,
+      contact: contactPayload,
+      relatedEvent: getReminderLinkedTag(reminder.id),
+      personalSubTabId: reminder.personalSubTabId,
+      estimatedTimeHours: 1,
+      isArchived: false,
+      recurrence: mapReminderRecurrenceToTask(reminder.recurrence),
+      notes: reminder.notes?.trim() ? [reminder.notes.trim()] : [],
+      activityLogs: [
+        {
+          id: `act_${Date.now()}`,
+          action: 'Follow-up Logged',
+          description: `Added to Follow-ups from reminder "${reminder.title}".`,
+          timestamp: new Date().toLocaleString()
+        }
+      ]
+    };
+
+    tasksRef.current = [newFollowUp, ...tasksRef.current];
+    setTasks((prev) => [newFollowUp, ...prev.filter((t) => t.id !== newFollowUp.id)]);
+    try {
+      await persistTaskAuto(newFollowUp);
+      showToast(`Added "${newFollowUp.title}" to Follow-ups (${newFollowUp.id})!`, 'success');
+      return newFollowUp;
+    } catch (err: any) {
+      console.error('Error converting reminder to follow-up:', err);
+      showToast('Added locally — will retry database sync automatically.', 'info');
+      return newFollowUp;
     }
   };
 
@@ -3628,11 +3882,15 @@ export default function App() {
         return (
           <DashboardView
             tasks={tasks}
+            reminders={reminders}
             searchQuery={searchQuery}
             activeTimer={activeTimer}
             onStartTimer={handleStartTimer}
             onSelectTask={handleSelectTask}
             onUpdateStatus={handleUpdateStatus}
+            onToggleCompleteReminder={handleToggleCompleteReminder}
+            onConvertReminderToFollowUp={handleConvertReminderToFollowUp}
+            whatsappConfig={whatsappBirthdayConfig}
             onQuickAdd={handleQuickAdd}
             onNavigateToView={handleNavigateToView}
             onNavigateToCategory={handleNavigateToCategory}
@@ -3682,6 +3940,7 @@ export default function App() {
         return (
           <RemindersView
             reminders={reminders}
+            tasks={tasks}
             personalSubTabs={personalSubTabs}
             whatsappConfig={whatsappBirthdayConfig}
             whatsappServerStatus={whatsappServerStatus}
@@ -3691,6 +3950,9 @@ export default function App() {
             onBulkImportReminders={handleBulkImportReminders}
             onDeleteReminder={handleDeleteReminder}
             onToggleCompleteReminder={handleToggleCompleteReminder}
+            onConvertReminderToTask={handleConvertReminderToTask}
+            onConvertReminderToFollowUp={handleConvertReminderToFollowUp}
+            onSelectTask={handleSelectTask}
             onSyncReminderToGoogleCalendar={handleSyncReminderToGoogleCalendar}
             onShowToast={showToast}
           />
@@ -3818,6 +4080,8 @@ export default function App() {
             onSaveReminder={handleSaveReminder}
             onDeleteReminder={handleDeleteReminder}
             onToggleCompleteReminder={handleToggleCompleteReminder}
+            onConvertReminderToTask={handleConvertReminderToTask}
+            onConvertReminderToFollowUp={handleConvertReminderToFollowUp}
             onAssignReminderSubTab={handleAssignReminderPersonalSubTab}
             onSyncReminderToGoogleCalendar={handleSyncReminderToGoogleCalendar}
             whatsappConfig={whatsappBirthdayConfig}
@@ -3844,8 +4108,13 @@ export default function App() {
         return (
           <MyTasksView
             tasks={tasks}
+            reminders={reminders}
             onSelectTask={handleSelectTask}
             onUpdateStatus={handleUpdateStatus}
+            onToggleCompleteReminder={handleToggleCompleteReminder}
+            onConvertReminderToFollowUp={handleConvertReminderToFollowUp}
+            onOpenReminders={() => handleNavigateToView('REMINDERS')}
+            whatsappConfig={whatsappBirthdayConfig}
             onUpdateCategory={handleUpdateCategory}
             customCategories={customCategories}
             onAddCustomCategory={handleAddCustomCategory}

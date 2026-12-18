@@ -21,21 +21,26 @@ import {
   Upload,
   Receipt,
   MessageCircle,
-  Send
+  Send,
+  CheckSquare,
+  ArrowUpRight
 } from 'lucide-react';
 import {
   ReminderItem,
   ReminderRecurrence,
   ReminderType,
   PersonalSubTab,
+  Task,
   WhatsAppBirthdayConfig
 } from '../types';
 import {
+  findLinkedTaskForReminder,
   getLocalTodayDateStr,
   getNextBirthdayDate,
   getReminderOccurrenceInfo,
   formatReminderMonthDay,
   formatReminderFullDate,
+  isTaskEligibleReminder,
   REMINDER_RECURRENCE_LABELS,
   REMINDER_RECURRENCE_SHORT_LABELS
 } from '../utils/reminderUtils';
@@ -70,6 +75,7 @@ import {
 
 interface RemindersViewProps {
   reminders: ReminderItem[];
+  tasks?: Task[];
   personalSubTabs?: PersonalSubTab[];
   whatsappConfig: WhatsAppBirthdayConfig;
   whatsappServerStatus: WhatsAppServerStatus | null;
@@ -91,6 +97,9 @@ interface RemindersViewProps {
   ) => Promise<BulkImportResult>;
   onDeleteReminder: (reminderId: string) => Promise<void>;
   onToggleCompleteReminder: (reminder: ReminderItem) => Promise<void>;
+  onConvertReminderToTask?: (reminder: ReminderItem) => Promise<Task | undefined>;
+  onConvertReminderToFollowUp?: (reminder: ReminderItem) => Promise<Task | undefined>;
+  onSelectTask?: (task: Task) => void;
   onSyncReminderToGoogleCalendar: (
     reminder: ReminderItem,
     googleToken?: string
@@ -141,6 +150,7 @@ const RECURRENCE_SELECT_OPTIONS: Array<{ value: ReminderRecurrence; label: strin
 
 export const RemindersView: React.FC<RemindersViewProps> = ({
   reminders,
+  tasks = [],
   personalSubTabs = [],
   whatsappConfig,
   whatsappServerStatus,
@@ -150,6 +160,9 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
   onBulkImportReminders,
   onDeleteReminder,
   onToggleCompleteReminder,
+  onConvertReminderToTask,
+  onConvertReminderToFollowUp,
+  onSelectTask,
   onSyncReminderToGoogleCalendar,
   onShowToast
 }) => {
@@ -190,6 +203,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
   const [formNotes, setFormNotes] = useState('');
   const [formPersonalSubTabId, setFormPersonalSubTabId] = useState('');
   const [formSyncGoogle, setFormSyncGoogle] = useState<boolean>(true);
+  const [formGeneralAction, setFormGeneralAction] = useState<'TASK' | 'FOLLOW_UP' | 'WHATSAPP'>('TASK');
   const [isSavingForm, setIsSavingForm] = useState(false);
 
   useEffect(() => {
@@ -259,12 +273,14 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
     setFormNotes('');
     setFormPersonalSubTabId('');
     setFormSyncGoogle(true);
+    setFormGeneralAction('TASK');
     setIsModalOpen(true);
   };
 
   const openEditModal = (item: ReminderItem) => {
     const isCelebration = item.type === 'BIRTHDAY' || item.type === 'SPECIAL_DAY';
     const isBill = item.type === 'BILL';
+    const linked = isTaskEligibleReminder(item) ? findLinkedTaskForReminder(tasks, item.id) : undefined;
     setEditingReminder(item);
     setFormType(item.type);
     setFormPersonName(item.personName || '');
@@ -292,6 +308,13 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
     setFormNotes(item.notes || '');
     setFormPersonalSubTabId(item.personalSubTabId || '');
     setFormSyncGoogle(Boolean(item.googleCalendarEventId));
+    setFormGeneralAction(
+      linked && (linked.category === 'FOLLOW_UPS' || linked.followUpRequired)
+        ? 'FOLLOW_UP'
+        : item.whatsappNumber || item.phone
+        ? 'WHATSAPP'
+        : 'TASK'
+    );
     setIsModalOpen(true);
   };
 
@@ -409,6 +432,10 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
         syncToGoogleCalendar: Boolean(formSyncGoogle && tokenForSync),
         googleToken: tokenForSync
       });
+
+      if (formType === 'GENERAL' && formGeneralAction === 'FOLLOW_UP' && onConvertReminderToFollowUp) {
+        await onConvertReminderToFollowUp(reminderPayload);
+      }
 
       setIsModalOpen(false);
       setEditingReminder(null);
@@ -642,7 +669,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
             Reminders, Bills &amp; Special Days
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Track monthly, bi-monthly, quarterly, and yearly bills (Phone, EB, LIC), birthdays, and special days — synced with Calendar &amp; Google Calendar.
+            General Reminders can be used as Tasks, Follow-ups, or WhatsApp messages and sync automatically into Today Task &amp; All Tasks. Birthdays &amp; Special Days are WhatsApp wish &amp; Calendar only.
           </p>
         </div>
 
@@ -930,7 +957,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shadow-xs"
                       >
                         <MessageCircle className="w-3.5 h-3.5" />
-                        {isBday ? 'Wish on WhatsApp' : 'WhatsApp'}
+                        {isBday || item.type === 'SPECIAL_DAY' ? 'Wish on WhatsApp' : 'WhatsApp'}
                       </a>
                     )}
                     {effectiveWa && (
@@ -1318,8 +1345,56 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                     </div>
                   </div>
 
-                  {/* WhatsApp & Google Calendar Actions */}
-                  <div className="flex items-center gap-1.5">
+                  {/* Task / Follow-up (General Reminders only), WhatsApp & Google Calendar Actions */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {isTaskEligibleReminder(item) && !isBrandEquityReminderId(item.id) && (() => {
+                      const linkedTask = findLinkedTaskForReminder(tasks, item.id);
+                      const isFollowUp =
+                        Boolean(linkedTask && (linkedTask.category === 'FOLLOW_UPS' || linkedTask.followUpRequired));
+                      return (
+                        <>
+                          {linkedTask ? (
+                            <button
+                              type="button"
+                              onClick={() => onSelectTask?.(linkedTask)}
+                              title={isFollowUp ? 'Open linked Follow-up' : 'Open linked Task'}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[32px] rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                                isFollowUp
+                                  ? 'border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 hover:bg-amber-100'
+                                  : 'border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/70 dark:bg-indigo-950/30 text-[#6C47FF] dark:text-indigo-300 hover:bg-indigo-100'
+                              }`}
+                            >
+                              <CheckSquare className="w-3.5 h-3.5" />
+                              {isFollowUp ? 'In Follow-ups' : 'In Tasks'}
+                            </button>
+                          ) : (
+                            onConvertReminderToTask && (
+                              <button
+                                type="button"
+                                onClick={() => void onConvertReminderToTask(item)}
+                                title="Promote to a full Task with priority & timer"
+                                className="inline-flex items-center gap-1 px-2 py-1.5 min-h-[32px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-[#6C47FF] hover:text-[#6C47FF] text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                              >
+                                <CheckSquare className="w-3.5 h-3.5" />
+                                + Task
+                              </button>
+                            )
+                          )}
+                          {!isFollowUp && onConvertReminderToFollowUp && (
+                            <button
+                              type="button"
+                              onClick={() => void onConvertReminderToFollowUp(item)}
+                              title="Add to Follow-ups"
+                              className="inline-flex items-center gap-1 px-2 py-1.5 min-h-[32px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-amber-500 hover:text-amber-700 dark:hover:text-amber-300 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              <ArrowUpRight className="w-3.5 h-3.5" />
+                              Follow-up
+                            </button>
+                          )}
+                        </>
+                      );
+                    })()}
+
                     {!isBrandEquityReminderId(item.id) && (() => {
                       const effectiveWa = getEffectiveWhatsAppNumber(item);
                       const renderedMsg = renderWhatsAppMessageForReminder(item, whatsappConfig);
@@ -1367,13 +1442,13 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                                 : 'Open WhatsApp with message pre-filled — pick contact on your phone to send'
                             }
                             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[32px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                              effectiveWa || isBirthday
+                              effectiveWa || isBirthday || isSpecialDay
                                 ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
                                 : 'border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40'
                             }`}
                           >
                             <MessageCircle className="w-3.5 h-3.5" />
-                            WhatsApp
+                            {isBirthday || isSpecialDay ? 'Wish on WhatsApp' : 'WhatsApp'}
                           </a>
                         </>
                       );
@@ -1641,6 +1716,57 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
                   General
                 </button>
               </div>
+
+              {(formType === 'BIRTHDAY' || formType === 'SPECIAL_DAY') && (
+                <div className="px-3 py-2 rounded-lg border border-emerald-200/80 dark:border-emerald-900/50 bg-emerald-50/60 dark:bg-emerald-950/20 text-[11.5px] text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
+                  <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    WhatsApp wish &amp; Calendar only — {formType === 'BIRTHDAY' ? 'birthdays' : 'special days'} stay out of your Task lists.
+                  </span>
+                </div>
+              )}
+
+              {formType === 'GENERAL' && (
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Use Reminder As
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80">
+                    {(
+                      [
+                        { id: 'TASK', label: 'Task', icon: CheckSquare },
+                        { id: 'FOLLOW_UP', label: 'Follow-up', icon: ArrowUpRight },
+                        { id: 'WHATSAPP', label: 'WhatsApp Msg', icon: MessageCircle }
+                      ] as const
+                    ).map((opt) => {
+                      const Icon = opt.icon;
+                      const active = formGeneralAction === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setFormGeneralAction(opt.id)}
+                          className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-white dark:bg-slate-900 text-[#6C47FF] dark:text-indigo-400 shadow-xs'
+                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5" />
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {formGeneralAction === 'TASK'
+                      ? 'Automatically appears in Today Task & All Tasks so you can mark it done easily.'
+                      : formGeneralAction === 'FOLLOW_UP'
+                      ? 'Adds directly to Follow-ups and syncs completion status.'
+                      : 'Ready for 1-tap WhatsApp message — also visible in Today Task & All Tasks.'}
+                  </p>
+                </div>
+              )}
 
               {personalSubTabs.length > 0 && (
                 <div>

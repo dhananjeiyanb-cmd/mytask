@@ -6,19 +6,42 @@ import {
   Clock,
   ArrowRight,
   AlertCircle,
-  Calendar
+  Calendar,
+  Bell,
+  ArrowUpRight,
+  MessageCircle
 } from 'lucide-react';
-import { Task, ViewMode, MainCategory, TaskStatus } from '../types';
+import { Task, ViewMode, MainCategory, TaskStatus, ReminderItem, WhatsAppBirthdayConfig } from '../types';
 import { getTodayFormatted, sortTasksByPriorityAndDate } from '../utils/taskUtils';
+import {
+  findLinkedTaskForReminder,
+  formatReminderFullDate,
+  getLocalTodayDateStr,
+  getReminderOccurrenceInfo,
+  isTaskEligibleReminder,
+  REMINDER_RECURRENCE_SHORT_LABELS,
+  ReminderOccurrenceInfo
+} from '../utils/reminderUtils';
+import {
+  DEFAULT_WHATSAPP_BIRTHDAY_CONFIG,
+  buildWhatsAppShareUrl,
+  getEffectiveWhatsAppNumber,
+  renderWhatsAppMessageForReminder
+} from '../utils/whatsappBirthdayUtils';
+import { isBrandEquityReminderId } from '../utils/brandEquityReminders';
 import { formatMinutesToReadable, ActiveTimerState } from './DailyWorkingView';
 
 interface DashboardViewProps {
   tasks?: Task[];
+  reminders?: ReminderItem[];
   searchQuery?: string;
   activeTimer?: ActiveTimerState | null;
   onStartTimer?: (taskId: string) => void;
   onSelectTask: (task: Task) => void;
   onUpdateStatus: (taskId: string, newStatus: TaskStatus) => void;
+  onToggleCompleteReminder?: (reminder: ReminderItem) => Promise<void>;
+  onConvertReminderToFollowUp?: (reminder: ReminderItem) => Promise<Task | undefined>;
+  whatsappConfig?: WhatsAppBirthdayConfig;
   onQuickAdd: (categoryPreset?: MainCategory) => void;
   onNavigateToView: (view: ViewMode) => void;
   onNavigateToCategory: (category: MainCategory) => void;
@@ -69,16 +92,21 @@ function getPastelStatusPill(status: TaskStatus): { label: string; className: st
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   tasks = [],
+  reminders = [],
   searchQuery = '',
   activeTimer,
   onStartTimer,
   onSelectTask,
   onUpdateStatus,
+  onToggleCompleteReminder,
+  onConvertReminderToFollowUp,
+  whatsappConfig = DEFAULT_WHATSAPP_BIRTHDAY_CONFIG,
   onQuickAdd,
   onNavigateToView,
 }) => {
   const [activeTab, setActiveTab] = useState<ChecklistTab>('ALL');
   const today = getTodayFormatted();
+  const localToday = getLocalTodayDateStr();
 
   const visibleTasks = useMemo(() => {
     const active = (tasks || []).filter(t => t && !t.isArchived);
@@ -144,6 +172,57 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     [visibleTasks]
   );
 
+  // Only GENERAL Reminders appear in Tasks (never Special Days, Birthdays, Bills, or already-linked reminders)
+  const eligibleReminders = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return (reminders || [])
+      .filter((r) => isTaskEligibleReminder(r) && !findLinkedTaskForReminder(tasks || [], r.id))
+      .filter((r) => {
+        if (!q) return true;
+        return [r.title, r.notes, r.date]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+          .includes(q);
+      })
+      .map((item) => ({
+        item,
+        info: getReminderOccurrenceInfo(item, localToday)
+      }));
+  }, [reminders, tasks, searchQuery, localToday]);
+
+  const todayActiveReminders = useMemo(
+    () => eligibleReminders.filter((r) => !r.item.isCompleted && r.info.isToday),
+    [eligibleReminders]
+  );
+
+  const carriedOverPendingReminders = useMemo(
+    () => eligibleReminders.filter((r) => !r.item.isCompleted && r.info.isPast),
+    [eligibleReminders]
+  );
+
+  const completedEligibleReminders = useMemo(
+    () => eligibleReminders.filter((r) => Boolean(r.item.isCompleted)),
+    [eligibleReminders]
+  );
+
+  const displayedTodayReminders = useMemo(() => {
+    if (activeTab === 'COMPLETED') return completedEligibleReminders;
+    if (activeTab === 'PENDING' || activeTab === 'IMPORTANT') return [];
+    if (activeTab === 'NOTES') {
+      return todayActiveReminders.filter((r) => Boolean(r.item.notes?.trim()));
+    }
+    return todayActiveReminders;
+  }, [todayActiveReminders, completedEligibleReminders, activeTab]);
+
+  const displayedPendingSectionReminders = useMemo(() => {
+    if (activeTab === 'COMPLETED' || activeTab === 'IMPORTANT') return [];
+    if (activeTab === 'NOTES') {
+      return carriedOverPendingReminders.filter((r) => Boolean(r.item.notes?.trim()));
+    }
+    return carriedOverPendingReminders;
+  }, [carriedOverPendingReminders, activeTab]);
+
   const upcomingCount = useMemo(
     () =>
       visibleTasks.filter(
@@ -183,12 +262,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }, [carriedOverPendingTasks, activeTab]);
 
   const counts = useMemo(() => ({
-    all: todayScopeTasks.length,
-    pending: allPendingTasks.length,
+    all: todayScopeTasks.length + todayActiveReminders.length + carriedOverPendingReminders.length,
+    pending: allPendingTasks.length + carriedOverPendingReminders.length,
     important: todayScopeTasks.filter(t => t.priority === 'CRITICAL' || t.priority === 'HIGH').length,
-    notes: todayScopeTasks.filter(t => (t.notes && t.notes.length > 0) || (t.workSessions && t.workSessions.some(s => s.remarks))).length,
-    completed: completedVisibleTasks.length
-  }), [todayScopeTasks, allPendingTasks, completedVisibleTasks]);
+    notes:
+      todayScopeTasks.filter(t => (t.notes && t.notes.length > 0) || (t.workSessions && t.workSessions.some(s => s.remarks))).length +
+      [...todayActiveReminders, ...carriedOverPendingReminders].filter(r => Boolean(r.item.notes?.trim())).length,
+    completed: completedVisibleTasks.length + completedEligibleReminders.length
+  }), [
+    todayScopeTasks,
+    allPendingTasks,
+    completedVisibleTasks,
+    todayActiveReminders,
+    carriedOverPendingReminders,
+    completedEligibleReminders
+  ]);
 
   const renderChecklistRow = (task: Task, isCarriedOverPending = false) => {
     const isChecked = task.status === 'COMPLETED';
@@ -304,6 +392,133 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     );
   };
 
+  const renderReminderRow = (
+    item: ReminderItem,
+    info: ReminderOccurrenceInfo,
+    isCarriedOverPending = false
+  ) => {
+    const isChecked = Boolean(item.isCompleted);
+    const hideWhatsapp = isBrandEquityReminderId(item.id);
+    const effectiveWa = getEffectiveWhatsAppNumber(item);
+    const waHref = buildWhatsAppShareUrl(
+      effectiveWa,
+      renderWhatsAppMessageForReminder(item, whatsappConfig),
+      whatsappConfig.defaultCountryCode
+    );
+
+    return (
+      <div
+        key={`rem_${item.id}`}
+        className="group flex items-center justify-between gap-4 py-3.5 px-2 -mx-2 rounded-xl hover:bg-[#F7F8FC] dark:hover:bg-slate-900/60 transition-colors"
+      >
+        <div className="flex items-center gap-3.5 min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onToggleCompleteReminder) void onToggleCompleteReminder(item);
+            }}
+            aria-label={isChecked ? 'Mark reminder active' : 'Mark reminder done'}
+            className={`w-[18px] h-[18px] rounded-[5px] flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+              isChecked
+                ? 'bg-[#6C47FF] border border-[#6C47FF] text-white shadow-2xs'
+                : 'bg-white dark:bg-slate-900 border border-[#D4D8E6] dark:border-slate-600 hover:border-[#6C47FF]'
+            }`}
+          >
+            {isChecked && <Check className="w-3 h-3 stroke-[3]" />}
+          </button>
+
+          <div
+            onClick={() => onNavigateToView('REMINDERS')}
+            className="min-w-0 flex-1 cursor-pointer"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`text-[14px] font-medium truncate transition-colors ${
+                  isChecked
+                    ? 'line-through text-[#3C4257] dark:text-slate-400'
+                    : 'text-[#1E2235] dark:text-slate-100 group-hover:text-[#6C47FF]'
+                }`}
+              >
+                {item.title}
+              </span>
+              <span className="inline-flex items-center gap-1 shrink-0 px-2 py-0.5 text-[10px] font-semibold rounded-full bg-indigo-50 text-[#6C47FF] dark:bg-indigo-950/70 dark:text-indigo-300">
+                <Bell className="w-2.5 h-2.5" />
+                Reminder
+              </span>
+              {isCarriedOverPending && !isChecked && (
+                <span className="shrink-0 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300">
+                  Pending
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 text-[11.5px] text-slate-400 dark:text-slate-500 mt-0.5 truncate">
+              <span className="tabular-nums">
+                {formatReminderFullDate(info.nextDate)} · {item.allDay ? 'All day' : item.time || '09:00'}
+              </span>
+              {item.recurrence !== 'NONE' && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{REMINDER_RECURRENCE_SHORT_LABELS[item.recurrence]}</span>
+                </>
+              )}
+              {item.notes && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="truncate">{item.notes}</span>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {!isChecked && !hideWhatsapp && onConvertReminderToFollowUp && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                void onConvertReminderToFollowUp(item);
+              }}
+              title="Move to Follow-ups"
+              className="opacity-0 group-hover:opacity-100 focus:opacity-100 inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-amber-500 hover:text-amber-700 text-[11px] font-medium transition-all cursor-pointer"
+            >
+              <ArrowUpRight className="w-3 h-3" />
+              Follow-up
+            </button>
+          )}
+          {!isChecked && !hideWhatsapp && (
+            <a
+              href={waHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              title="Send reminder on WhatsApp"
+              className="opacity-0 group-hover:opacity-100 focus:opacity-100 inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 text-[11px] font-semibold transition-all"
+            >
+              <MessageCircle className="w-3 h-3" />
+              WhatsApp
+            </a>
+          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onToggleCompleteReminder) void onToggleCompleteReminder(item);
+            }}
+            className={`min-w-[82px] px-3 py-1 rounded-full text-[11.5px] font-semibold cursor-pointer transition-colors ${
+              isChecked
+                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
+                : 'bg-[#EEF2FF] text-[#4F46E5] dark:bg-indigo-950/70 dark:text-indigo-300 hover:bg-[#6C47FF] hover:text-white'
+            }`}
+          >
+            {isChecked ? 'Completed' : 'Mark Done'}
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="max-w-3xl mx-auto py-2 pb-12 space-y-8">
       {/* Page Title */}
@@ -398,7 +613,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </div>
 
       {/* Main Checklist Section */}
-      {visibleTasks.length === 0 ? (
+      {visibleTasks.length === 0 && eligibleReminders.length === 0 ? (
         <div className="py-16 px-6 text-center rounded-2xl border border-dashed border-[#DCE0EE] dark:border-slate-800 space-y-4">
           <div className="space-y-1.5">
             <h2 className="text-base font-bold text-[#1A1D2B] dark:text-white">
@@ -427,10 +642,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       ) : (
         <div className="space-y-9">
-          {/* Today's Tasks Section (or Completed list when Completed tab is active) */}
+          {/* Today's Tasks & Reminders Section (or Completed list when Completed tab is active) */}
           <div className="space-y-1">
-            {displayedTodayTasks.length === 0 ? (
-              displayedPendingSectionTasks.length === 0 ? (
+            {displayedTodayTasks.length === 0 && displayedTodayReminders.length === 0 ? (
+              displayedPendingSectionTasks.length === 0 && displayedPendingSectionReminders.length === 0 ? (
                 <div className="py-10 text-center space-y-3">
                   <p className="text-xs sm:text-sm text-slate-400 dark:text-slate-500">
                     {activeTab === 'COMPLETED'
@@ -438,7 +653,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       : activeTab === 'PENDING'
                         ? 'No pending tasks right now.'
                         : counts.completed > 0
-                          ? `All caught up for today! ${counts.completed} completed task${counts.completed === 1 ? ' is' : 's are'} in the Completed tab.`
+                          ? `All caught up for today! ${counts.completed} completed item${counts.completed === 1 ? ' is' : 's are'} in the Completed tab.`
                           : 'No tasks scheduled for today.'}
                   </p>
                   <div className="flex flex-wrap items-center justify-center gap-2">
@@ -469,12 +684,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
               )
             ) : (
-              displayedTodayTasks.map(task => renderChecklistRow(task, false))
+              <>
+                {displayedTodayTasks.map(task => renderChecklistRow(task, false))}
+                {displayedTodayReminders.map(({ item, info }) => renderReminderRow(item, info, false))}
+              </>
             )}
           </div>
 
-          {/* Pending Tasks Section (Unfinished tasks carried over from earlier days) */}
-          {displayedPendingSectionTasks.length > 0 && (
+          {/* Pending Tasks & Past-Due Reminders Section (Unfinished items carried over from earlier days) */}
+          {(displayedPendingSectionTasks.length > 0 || displayedPendingSectionReminders.length > 0) && (
             <section className="space-y-3 pt-2">
               <div className="flex items-center justify-between pb-2.5 border-b border-amber-200/80 dark:border-amber-900/50">
                 <div className="flex items-center gap-2">
@@ -483,7 +701,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     Pending
                   </h2>
                   <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300 tabular-nums">
-                    {displayedPendingSectionTasks.length}
+                    {displayedPendingSectionTasks.length + displayedPendingSectionReminders.length}
                   </span>
                 </div>
                 <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
@@ -493,6 +711,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
               <div className="space-y-1">
                 {displayedPendingSectionTasks.map(task => renderChecklistRow(task, true))}
+                {displayedPendingSectionReminders.map(({ item, info }) => renderReminderRow(item, info, true))}
               </div>
             </section>
           )}

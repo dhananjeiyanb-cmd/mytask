@@ -11,7 +11,10 @@ import {
   MessageSquare,
   Paperclip,
   User,
-  Calendar
+  Calendar,
+  Bell,
+  ArrowUpRight,
+  MessageCircle
 } from 'lucide-react';
 import {
   Task,
@@ -19,7 +22,9 @@ import {
   MainCategory,
   Priority,
   TaskStatus,
-  CustomCategoryItem
+  CustomCategoryItem,
+  ReminderItem,
+  WhatsAppBirthdayConfig
 } from '../types';
 import {
   filterTasks,
@@ -28,12 +33,31 @@ import {
   getAllCategories,
   getCategoryLabel
 } from '../utils/taskUtils';
+import {
+  findLinkedTaskForReminder,
+  getLocalTodayDateStr,
+  getReminderOccurrenceInfo,
+  isTaskEligibleReminder,
+  REMINDER_RECURRENCE_SHORT_LABELS
+} from '../utils/reminderUtils';
+import {
+  DEFAULT_WHATSAPP_BIRTHDAY_CONFIG,
+  buildWhatsAppShareUrl,
+  getEffectiveWhatsAppNumber,
+  renderWhatsAppMessageForReminder
+} from '../utils/whatsappBirthdayUtils';
+import { isBrandEquityReminderId } from '../utils/brandEquityReminders';
 import { formatMinutesToReadable } from './DailyWorkingView';
 
 interface MyTasksViewProps {
   tasks?: Task[];
+  reminders?: ReminderItem[];
   onSelectTask: (task: Task) => void;
   onUpdateStatus: (taskId: string, newStatus: TaskStatus) => void;
+  onToggleCompleteReminder?: (reminder: ReminderItem) => Promise<void>;
+  onConvertReminderToFollowUp?: (reminder: ReminderItem) => Promise<Task | undefined>;
+  onOpenReminders?: () => void;
+  whatsappConfig?: WhatsAppBirthdayConfig;
   onUpdateCategory?: (taskId: string, newCategory: MainCategory) => void;
   customCategories?: CustomCategoryItem[];
   onAddCustomCategory?: (label: string) => Promise<CustomCategoryItem> | CustomCategoryItem;
@@ -84,8 +108,13 @@ function getStatusSelectClass(status: TaskStatus): string {
 
 export const MyTasksView: React.FC<MyTasksViewProps> = ({
   tasks = [],
+  reminders = [],
   onSelectTask,
   onUpdateStatus,
+  onToggleCompleteReminder,
+  onConvertReminderToFollowUp,
+  onOpenReminders,
+  whatsappConfig = DEFAULT_WHATSAPP_BIRTHDAY_CONFIG,
   onUpdateCategory,
   customCategories = [],
   onAddCustomCategory,
@@ -94,6 +123,7 @@ export const MyTasksView: React.FC<MyTasksViewProps> = ({
 }) => {
   const safeTasks = tasks || [];
   const today = getTodayFormatted();
+  const localToday = getLocalTodayDateStr();
 
   const [activeTab, setActiveTab] = useState<string>(initialFilter || 'ALL');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
@@ -196,15 +226,100 @@ export const MyTasksView: React.FC<MyTasksViewProps> = ({
     return sortTasksByPriorityAndDate(processed);
   }, [safeTasks, searchQuery, categoryFilter, priorityFilter, statusFilter, activeTab, sortBy]);
 
+  // Only GENERAL Reminders come into Tasks (never Special Days, Birthdays, Bills, or already-linked reminders)
+  const eligibleReminders = useMemo(() => {
+    return (reminders || [])
+      .filter((r) => isTaskEligibleReminder(r) && !findLinkedTaskForReminder(safeTasks, r.id))
+      .map((item) => ({
+        item,
+        info: getReminderOccurrenceInfo(item, localToday)
+      }));
+  }, [reminders, safeTasks, localToday]);
+
+  const filteredReminders = useMemo(() => {
+    if (['CRITICAL', 'ON_HOLD', 'FOLLOW_UP'].includes(activeTab)) return [];
+    if (categoryFilter !== 'ALL' || priorityFilter !== 'ALL') return [];
+
+    const q = searchQuery.trim().toLowerCase();
+
+    const filtered = eligibleReminders.filter(({ item, info }) => {
+      const isCompleted = Boolean(item.isCompleted);
+
+      if (activeTab === 'COMPLETED') {
+        if (!isCompleted) return false;
+      } else {
+        if (statusFilter === 'COMPLETED') {
+          if (!isCompleted) return false;
+        } else if (statusFilter === 'OVERDUE') {
+          if (isCompleted || !info.isPast) return false;
+        } else if (statusFilter === 'PENDING') {
+          if (isCompleted) return false;
+        } else if (statusFilter !== 'ALL') {
+          return false;
+        } else {
+          if (isCompleted) return false;
+        }
+
+        if (activeTab === 'TODAY' && !info.isToday) return false;
+        if (activeTab === 'TOMORROW' && !info.isTomorrow) return false;
+        if (activeTab === 'THIS_WEEK' && (info.daysUntil < 0 || info.daysUntil > 6)) return false;
+        if (activeTab === 'UPCOMING' && info.daysUntil <= 0) return false;
+        if (activeTab === 'OVERDUE' && !info.isPast) return false;
+      }
+
+      if (q) {
+        const haystack = [item.title, item.notes, item.date]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+
+      return true;
+    });
+
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'NEWEST') {
+        return (b.item.createdAt || '').localeCompare(a.item.createdAt || '');
+      }
+      if (sortBy === 'TITLE') {
+        return (a.item.title || '').localeCompare(b.item.title || '');
+      }
+      return a.info.nextDate.localeCompare(b.info.nextDate);
+    });
+  }, [
+    eligibleReminders,
+    activeTab,
+    categoryFilter,
+    priorityFilter,
+    statusFilter,
+    searchQuery,
+    sortBy
+  ]);
+
   const tabCounts = useMemo(() => {
     const nonArchived = safeTasks.filter(t => t && !t.isArchived);
-    const active = nonArchived.filter(t => t.status !== 'COMPLETED').length;
-    const completed = nonArchived.filter(t => t.status === 'COMPLETED').length;
-    const dueToday = filterTasks(safeTasks, { searchQuery: '', dueFilter: 'TODAY' }).length;
-    const overdue = filterTasks(safeTasks, { searchQuery: '', dueFilter: 'OVERDUE' }).length;
+    const taskActive = nonArchived.filter(t => t.status !== 'COMPLETED').length;
+    const taskCompleted = nonArchived.filter(t => t.status === 'COMPLETED').length;
+    const taskDueToday = filterTasks(safeTasks, { searchQuery: '', dueFilter: 'TODAY' }).length;
+    const taskOverdue = filterTasks(safeTasks, { searchQuery: '', dueFilter: 'OVERDUE' }).length;
     const critical = nonArchived.filter(t => t.status !== 'COMPLETED' && t.priority === 'CRITICAL').length;
-    return { active, completed, dueToday, overdue, critical };
-  }, [safeTasks]);
+
+    const remActive = eligibleReminders.filter(r => !r.item.isCompleted).length;
+    const remCompleted = eligibleReminders.filter(r => Boolean(r.item.isCompleted)).length;
+    const remDueToday = eligibleReminders.filter(r => !r.item.isCompleted && r.info.isToday).length;
+    const remOverdue = eligibleReminders.filter(r => !r.item.isCompleted && r.info.isPast).length;
+
+    return {
+      active: taskActive + remActive,
+      completed: taskCompleted + remCompleted,
+      dueToday: taskDueToday + remDueToday,
+      overdue: taskOverdue + remOverdue,
+      critical
+    };
+  }, [safeTasks, eligibleReminders]);
+
+  const totalDisplayedCount = sortedTasks.length + filteredReminders.length;
 
   const smartTabs: Array<{ id: string; label: string; count?: number }> = [
     { id: 'ALL', label: 'All Tasks', count: tabCounts.active },
@@ -394,8 +509,9 @@ export const MyTasksView: React.FC<MyTasksViewProps> = ({
         </div>
 
         <div className="text-xs text-slate-500 dark:text-slate-400 font-medium tabular-nums shrink-0">
-          Showing <span className="font-semibold text-slate-800 dark:text-slate-200">{sortedTasks.length}</span> task
-          {sortedTasks.length === 1 ? '' : 's'}
+          Showing <span className="font-semibold text-slate-800 dark:text-slate-200">{totalDisplayedCount}</span>{' '}
+          {filteredReminders.length > 0 ? 'item' : 'task'}
+          {totalDisplayedCount === 1 ? '' : 's'}
         </div>
       </div>
 
@@ -458,7 +574,7 @@ export const MyTasksView: React.FC<MyTasksViewProps> = ({
           <div className="col-span-2 text-right pr-7">Status</div>
         </div>
 
-        {sortedTasks.length === 0 ? (
+        {totalDisplayedCount === 0 ? (
           <div className="py-16 px-6 text-center space-y-3">
             <p className="text-sm font-semibold text-[#1A1D2B] dark:text-white">
               {activeTab === 'COMPLETED'
@@ -834,6 +950,182 @@ export const MyTasksView: React.FC<MyTasksViewProps> = ({
                       </div>
                     </div>
                   )}
+                </div>
+              );
+            })}
+
+            {filteredReminders.map(({ item, info }) => {
+              const isCompleted = Boolean(item.isCompleted);
+              const isOverdue = !isCompleted && info.isPast;
+              const isDueToday = !isCompleted && info.isToday;
+              const hideWhatsapp = isBrandEquityReminderId(item.id);
+              const effectiveWa = getEffectiveWhatsAppNumber(item);
+              const waHref = buildWhatsAppShareUrl(
+                effectiveWa,
+                renderWhatsAppMessageForReminder(item, whatsappConfig),
+                whatsappConfig.defaultCountryCode
+              );
+
+              return (
+                <div
+                  key={`rem_${item.id}`}
+                  className="transition-colors hover:bg-[#FAFBFD] dark:hover:bg-slate-800/40"
+                >
+                  <div className="grid grid-cols-1 md:grid-cols-12 items-start md:items-center gap-3 px-4 py-3.5">
+                    {/* Col 1–5: Checkbox + Title + Reminder Badge + Notes */}
+                    <div className="md:col-span-5 flex items-start gap-3 min-w-0">
+                      <button
+                        type="button"
+                        onClick={e => {
+                          e.stopPropagation();
+                          if (onToggleCompleteReminder) void onToggleCompleteReminder(item);
+                        }}
+                        aria-label={isCompleted ? `Mark ${item.title} active` : `Mark ${item.title} completed`}
+                        className={`mt-0.5 w-[18px] h-[18px] rounded-[5px] flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                          isCompleted
+                            ? 'bg-[#6C47FF] border border-[#6C47FF] text-white'
+                            : 'bg-white dark:bg-slate-900 border border-[#CFD5E5] dark:border-slate-600 hover:border-[#6C47FF]'
+                        }`}
+                      >
+                        {isCompleted && <Check className="w-3 h-3 stroke-[3]" />}
+                      </button>
+
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => onOpenReminders?.()}
+                            className={`text-left text-[13.5px] font-semibold leading-snug truncate cursor-pointer transition-colors ${
+                              isCompleted
+                                ? 'line-through text-slate-400 dark:text-slate-500'
+                                : 'text-[#1A1D2B] dark:text-slate-100 hover:text-[#6C47FF] dark:hover:text-indigo-400'
+                            }`}
+                          >
+                            {item.title}
+                          </button>
+                          <span className="inline-flex items-center gap-1 shrink-0 px-2 py-0.5 text-[10px] font-semibold rounded-full bg-indigo-50 text-[#6C47FF] dark:bg-indigo-950/70 dark:text-indigo-300">
+                            <Bell className="w-2.5 h-2.5" />
+                            Reminder
+                          </span>
+                        </div>
+
+                        {item.notes && (
+                          <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 leading-relaxed">
+                            {item.notes}
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-slate-400 dark:text-slate-500">
+                          <span>{item.allDay ? 'All day' : item.time || '09:00'}</span>
+                          {item.recurrence !== 'NONE' && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{REMINDER_RECURRENCE_SHORT_LABELS[item.recurrence]}</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Col 6–7: Category */}
+                    <div className="md:col-span-2 pl-8 md:pl-0 text-xs min-w-0">
+                      <div className="font-medium text-slate-700 dark:text-slate-200 truncate">
+                        Reminder
+                      </div>
+                      {onOpenReminders && (
+                        <button
+                          type="button"
+                          onClick={onOpenReminders}
+                          className="text-[11px] text-[#6C47FF] dark:text-indigo-400 hover:underline mt-0.5 cursor-pointer"
+                        >
+                          Manage in Reminders
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Col 8: Priority */}
+                    <div className="md:col-span-1 pl-8 md:pl-0 text-xs">
+                      <span className="text-slate-500 dark:text-slate-400 font-medium">Scheduled</span>
+                    </div>
+
+                    {/* Col 9–10: Due Date */}
+                    <div className="md:col-span-2 pl-8 md:pl-0 text-xs">
+                      <div className="space-y-0.5">
+                        <div
+                          className={`font-mono tabular-nums inline-flex items-center gap-1.5 ${
+                            isOverdue
+                              ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                              : isDueToday
+                                ? 'text-amber-700 dark:text-amber-400 font-semibold'
+                                : 'text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          <Calendar className="w-3 h-3 opacity-70 shrink-0" />
+                          <span>{info.nextDate}</span>
+                        </div>
+                        {isOverdue && (
+                          <div className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                            Overdue
+                          </div>
+                        )}
+                        {isDueToday && !isOverdue && (
+                          <div className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                            Due today
+                          </div>
+                        )}
+                        {!isOverdue && !isDueToday && !isCompleted && (
+                          <div className="text-[11px] text-slate-400 dark:text-slate-500">
+                            {info.countdownLabel}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Col 11–12: Actions (Done / Follow-up / WhatsApp) */}
+                    <div className="md:col-span-2 pl-8 md:pl-0 flex flex-wrap items-center md:justify-end gap-1.5">
+                      {!isCompleted && !hideWhatsapp && onConvertReminderToFollowUp && (
+                        <button
+                          type="button"
+                          onClick={e => {
+                            e.stopPropagation();
+                            void onConvertReminderToFollowUp(item);
+                          }}
+                          title="Move to Follow-ups"
+                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-amber-500 hover:text-amber-700 transition-colors cursor-pointer"
+                        >
+                          <ArrowUpRight className="w-3 h-3" />
+                          Follow-up
+                        </button>
+                      )}
+                      {!isCompleted && !hideWhatsapp && (
+                        <a
+                          href={waHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={e => e.stopPropagation()}
+                          title="Send reminder on WhatsApp"
+                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 transition-colors"
+                        >
+                          <MessageCircle className="w-3 h-3" />
+                          WhatsApp
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={e => {
+                          e.stopPropagation();
+                          if (onToggleCompleteReminder) void onToggleCompleteReminder(item);
+                        }}
+                        className={`px-2.5 py-1 text-[11.5px] font-semibold rounded-lg border cursor-pointer transition-colors ${
+                          isCompleted
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-900/70'
+                            : 'bg-amber-50 text-amber-800 border-amber-200/80 hover:bg-[#6C47FF] hover:text-white hover:border-[#6C47FF] dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-900/70'
+                        }`}
+                      >
+                        {isCompleted ? 'Completed' : 'Mark Done'}
+                      </button>
+                    </div>
+                  </div>
                 </div>
               );
             })}

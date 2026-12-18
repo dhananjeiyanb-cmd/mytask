@@ -1,4 +1,4 @@
-import { NotificationItem, ReminderItem, ReminderRecurrence, ReminderType } from '../types';
+import { NotificationItem, ReminderItem, ReminderRecurrence, ReminderType, Task } from '../types';
 
 export const REMINDER_RECURRENCE_LABELS: Record<ReminderRecurrence, string> = {
   NONE: 'One-time',
@@ -22,6 +22,29 @@ export const REMINDER_RECURRENCE_SHORT_LABELS: Record<ReminderRecurrence, string
   QUARTERLY: 'Quarterly',
   HALF_YEARLY: 'Half-Yearly',
   YEARLY: 'Yearly'
+};
+
+export const getReminderLinkedTag = (reminderId: string): string => `REMINDER:${reminderId}`;
+
+export const extractLinkedReminderId = (relatedEvent?: string): string | null => {
+  if (!relatedEvent || !relatedEvent.startsWith('REMINDER:')) return null;
+  const id = relatedEvent.slice('REMINDER:'.length).trim();
+  return id || null;
+};
+
+/**
+ * Only GENERAL Reminders come into Tasks / Follow-ups.
+ * Special Days & Birthdays are WhatsApp message/wish only; Bills stay in Bills & Calendar.
+ */
+export const isTaskEligibleReminder = (reminder: Pick<ReminderItem, 'type'>): boolean =>
+  reminder.type === 'GENERAL';
+
+export const findLinkedTaskForReminder = (
+  tasks: Task[],
+  reminderId: string
+): Task | undefined => {
+  const tag = getReminderLinkedTag(reminderId);
+  return tasks.find((t) => !t.isArchived && t.relatedEvent === tag);
 };
 
 export const getReminderGoogleCalendarRRule = (recurrence: ReminderRecurrence): string | null => {
