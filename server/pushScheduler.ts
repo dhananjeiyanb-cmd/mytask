@@ -162,6 +162,7 @@ export interface SyncedWaterSchedule {
   activeDays: number[];
   dailyTargetMl: number;
   todayConsumedMl: number;
+  glassSizeMl?: number;
   autoPauseWhenGoalReached: boolean;
 }
 
@@ -256,6 +257,7 @@ interface PushPayload {
   category: string;
   reminderId?: string;
   occurrenceId?: string;
+  glassSizeMl?: number;
 }
 
 export async function sendPushToUser(
@@ -388,21 +390,32 @@ async function runPushSchedulerTick() {
     if (schedule.water && schedule.water.enabled) {
       const w = schedule.water;
       const goalReached = w.autoPauseWhenGoalReached && w.todayConsumedMl >= w.dailyTargetMl;
-      const dayActive = Array.isArray(w.activeDays) && w.activeDays.includes(zoned.dayOfWeek);
+      const activeDays =
+        Array.isArray(w.activeDays) && w.activeDays.length > 0 ? w.activeDays : [0, 1, 2, 3, 4, 5, 6];
+      const dayActive = activeDays.includes(zoned.dayOfWeek);
 
       if (!goalReached && dayActive) {
         const times = buildWaterTimes(w.startTime, w.endTime, w.intervalMinutes);
-        if (times.includes(zoned.hhmm)) {
-          const occKey = `${uid}:water:${zoned.dateStr}:${zoned.hhmm}`;
+        const matchedSlot = times.find((slotHHMM) => {
+          const slotMin = parseMinutes(slotHHMM);
+          if (slotMin === null) return false;
+          const diff = zoned.totalMinutes - slotMin;
+          return diff === 0 || diff === 1;
+        });
+
+        if (matchedSlot) {
+          const occKey = `${uid}:water:${zoned.dateStr}:${matchedSlot}`;
           if (!deliveredOccurrences.has(occKey)) {
             deliveredOccurrences.add(occKey);
+            const glassSizeMl = w.glassSizeMl && w.glassSizeMl > 0 ? Math.round(w.glassSizeMl) : 250;
             await sendPushToUser(uid, {
               title: 'WATER REMINDER',
-              body: `Time to drink water. Today's progress: ${w.todayConsumedMl} / ${w.dailyTargetMl} ml.`,
-              tag: `water-${zoned.hhmm}`,
+              body: `Time to drink ${glassSizeMl} ml of water. Today: ${w.todayConsumedMl} / ${w.dailyTargetMl} ml.`,
+              tag: `water-${matchedSlot}`,
               url: '/?view=HABIT_TRACKER&tab=WATER',
               category: 'WATER',
-              occurrenceId: occKey
+              occurrenceId: occKey,
+              glassSizeMl
             });
           }
         }

@@ -1,4 +1,12 @@
 /* Service Worker Push & Notification Click Handler */
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.clients.claim());
+});
+
 self.addEventListener('push', (event) => {
   let payload = {
     title: 'Smart Reminder',
@@ -17,18 +25,30 @@ self.addEventListener('push', (event) => {
     }
   }
 
+  const isWater = payload.category === 'WATER';
+  const isHabit = payload.category === 'HABIT';
+  const glassSizeMl = Number(payload.glassSizeMl) > 0 ? Number(payload.glassSizeMl) : 250;
+
   const options = {
     body: payload.body,
     icon: '/pwa-192x192.png',
     badge: '/pwa-192x192.png',
     tag: payload.tag || 'habit-reminder',
     renotify: true,
-    requireInteraction: payload.category === 'WATER' || payload.category === 'HABIT',
+    requireInteraction: isWater || isHabit,
+    vibrate: isWater || isHabit ? [200, 100, 200] : undefined,
+    actions: isWater
+      ? [
+          { action: 'LOG_WATER', title: `Drank ${glassSizeMl}ml` },
+          { action: 'SNOOZE_WATER', title: 'Snooze 10m' },
+        ]
+      : undefined,
     data: {
-      url: payload.url || '/?view=HABIT_TRACKER&tab=OVERVIEW',
+      url: payload.url || (isWater ? '/?view=HABIT_TRACKER&tab=WATER' : '/?view=HABIT_TRACKER&tab=OVERVIEW'),
       category: payload.category || 'SYSTEM',
       reminderId: payload.reminderId || '',
       occurrenceId: payload.occurrenceId || '',
+      glassSizeMl,
     },
   };
 
@@ -38,7 +58,10 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = event.notification.data || {};
-  const targetUrl = data.url || '/?view=HABIT_TRACKER&tab=WATER';
+  const action = event.action || '';
+  const baseUrl = data.url || '/?view=HABIT_TRACKER&tab=WATER';
+  const separator = baseUrl.includes('?') ? '&' : '?';
+  const targetUrl = action ? `${baseUrl}${separator}action=${encodeURIComponent(action)}` : baseUrl;
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
@@ -46,7 +69,7 @@ self.addEventListener('notificationclick', (event) => {
         if ('focus' in client) {
           client.postMessage({
             type: 'HABIT_NOTIFICATION_CLICK',
-            payload: data,
+            payload: { ...data, action },
           });
           return client.focus();
         }

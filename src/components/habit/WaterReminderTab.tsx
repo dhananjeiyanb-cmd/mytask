@@ -12,7 +12,11 @@ import {
   X,
   Info,
   Volume2,
-  VolumeX
+  VolumeX,
+  Smartphone,
+  CheckCircle2,
+  AlertTriangle,
+  RefreshCw
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -24,7 +28,13 @@ import {
   CartesianGrid,
   ReferenceLine
 } from 'recharts';
-import { WaterLog, WaterReminderSettings } from '../../types';
+import { NotificationPreferences, WaterLog, WaterReminderSettings } from '../../types';
+import {
+  BrowserNotifPermission,
+  fetchUserPushStatus,
+  getBrowserNotificationPermission,
+  isBackgroundPushSupported
+} from '../../lib/pushClient';
 import {
   DAY_LABELS_SHORT,
   QUICK_WATER_AMOUNTS,
@@ -40,6 +50,7 @@ import { AnimatedWaterBottle } from './AnimatedWaterBottle';
 interface WaterReminderTabProps {
   waterLogs: WaterLog[];
   waterSettings: WaterReminderSettings;
+  notificationSettings?: NotificationPreferences;
   clockFormat: '12H' | '24H';
   nowParts: ZonedNowParts;
   onLogWater: (amountMl: number, note?: string) => void;
@@ -47,18 +58,25 @@ interface WaterReminderTabProps {
   onDeleteWaterLog: (logId: string) => void;
   onUpdateWaterSettings: (updated: WaterReminderSettings) => void;
   onTriggerTestWaterPopup: () => void;
+  onEnableMobileWater45Min?: () => Promise<{
+    permission: BrowserNotifPermission;
+    pushSubscribed: boolean;
+    message: string;
+  }>;
 }
 
 export const WaterReminderTab: React.FC<WaterReminderTabProps> = ({
   waterLogs,
   waterSettings,
+  notificationSettings,
   clockFormat,
   nowParts,
   onLogWater,
   onUpdateWaterLog,
   onDeleteWaterLog,
   onUpdateWaterSettings,
-  onTriggerTestWaterPopup
+  onTriggerTestWaterPopup,
+  onEnableMobileWater45Min
 }) => {
   const [customMl, setCustomMl] = useState('250');
   const [customNote, setCustomNote] = useState('');
@@ -70,6 +88,49 @@ export const WaterReminderTab: React.FC<WaterReminderTabProps> = ({
     String(waterSettings.intervalMinutes)
   );
   const [showSettingsPanel, setShowSettingsPanel] = useState(false);
+  const [notifPerm, setNotifPerm] = useState<BrowserNotifPermission>(() =>
+    getBrowserNotificationPermission()
+  );
+  const [pushSubCount, setPushSubCount] = useState<number>(0);
+  const [isEnablingMobile, setIsEnablingMobile] = useState(false);
+  const [mobileFeedback, setMobileFeedback] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    setCustomIntervalInput(String(waterSettings.intervalMinutes));
+  }, [waterSettings.intervalMinutes]);
+
+  React.useEffect(() => {
+    let active = true;
+    setNotifPerm(getBrowserNotificationPermission());
+    fetchUserPushStatus()
+      .then((status) => {
+        if (active) setPushSubCount(status.subscriptionCount || 0);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [notificationSettings?.backgroundPushEnabled, waterSettings.enabled, waterSettings.intervalMinutes]);
+
+  const handleEnable45MinClick = async () => {
+    if (!onEnableMobileWater45Min) {
+      handleIntervalSelect(45);
+      onUpdateWaterSettings({ ...waterSettings, enabled: true, intervalMinutes: 45 });
+      onTriggerTestWaterPopup();
+      return;
+    }
+    setIsEnablingMobile(true);
+    setMobileFeedback(null);
+    try {
+      const res = await onEnableMobileWater45Min();
+      setNotifPerm(res.permission);
+      setMobileFeedback(res.message);
+      const status = await fetchUserPushStatus().catch(() => null);
+      if (status) setPushSubCount(status.subscriptionCount || 0);
+    } finally {
+      setIsEnablingMobile(false);
+    }
+  };
 
   const todayStr = nowParts.dateStr;
 
@@ -206,9 +267,120 @@ export const WaterReminderTab: React.FC<WaterReminderTabProps> = ({
   };
 
   const goalAchieved = totalConsumedMl >= waterSettings.dailyTargetMl;
+  const is45MinActive =
+    waterSettings.enabled &&
+    waterSettings.intervalMinutes === 45 &&
+    notifPerm === 'granted' &&
+    Boolean(notificationSettings?.desktopNotificationEnabled);
+  const pushSupported = isBackgroundPushSupported();
 
   return (
     <div className="space-y-6">
+      {/* 1-Tap Mobile 45-Min Popup Alerts Banner */}
+      <div
+        className={`rounded-xl border p-4 sm:p-5 transition-colors ${
+          is45MinActive
+            ? 'border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/25'
+            : notifPerm === 'denied'
+            ? 'border-rose-200 dark:border-rose-800/70 bg-rose-50/70 dark:bg-rose-950/25'
+            : 'border-sky-200 dark:border-sky-800/70 bg-sky-50/70 dark:bg-sky-950/25'
+        }`}
+      >
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div
+              className={`p-2 rounded-lg shrink-0 ${
+                is45MinActive
+                  ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300'
+                  : notifPerm === 'denied'
+                  ? 'bg-rose-100 dark:bg-rose-900/50 text-rose-700 dark:text-rose-300'
+                  : 'bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300'
+              }`}
+            >
+              <Smartphone className="w-5 h-5" />
+            </div>
+            <div className="space-y-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Mobile 45-Min Water Popups
+                </h3>
+                {is45MinActive ? (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Active · Every 45 min{pushSubCount > 0 ? ` · ${pushSubCount} device(s) synced` : ''}
+                  </span>
+                ) : notifPerm === 'denied' ? (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    Notifications Blocked on Device
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-medium text-sky-700 dark:text-sky-300">
+                    {waterSettings.enabled
+                      ? `Interval: every ${waterSettings.intervalMinutes} min · Permission: ${notifPerm}`
+                      : 'Paused · Tap to turn on 45-min alerts'}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                {notifPerm === 'denied'
+                  ? 'Notifications are blocked in your browser or phone app settings. Allow notifications for this site, then tap Enable again.'
+                  : `Get vibrating popups with quick "Drank ${waterSettings.glassSizeMl}ml" and "Snooze 10m" buttons every 45 minutes (${formatHHMM(waterSettings.startTime, clockFormat)} – ${formatHHMM(waterSettings.endTime, clockFormat)}).`}
+              </p>
+              {mobileFeedback && (
+                <p className="text-xs font-medium text-slate-800 dark:text-slate-100 pt-0.5">
+                  {mobileFeedback}
+                </p>
+              )}
+              {!pushSupported && (
+                <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                  Background push requires installing this app to your Home Screen (iOS 16.4+ or Android Chrome).
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {waterSettings.intervalMinutes !== 45 && (
+              <button
+                type="button"
+                onClick={() => handleIntervalSelect(45)}
+                className="px-3 py-2 rounded-lg border border-sky-300 dark:border-sky-700 bg-white dark:bg-slate-900 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-950/50 transition-colors"
+              >
+                Set to 45 min
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleEnable45MinClick}
+              disabled={isEnablingMobile}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors disabled:opacity-60 ${
+                is45MinActive
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                  : 'bg-sky-600 hover:bg-sky-700 text-white'
+              }`}
+            >
+              {isEnablingMobile ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Bell className="w-3.5 h-3.5" />
+              )}
+              {is45MinActive ? 'Sync & Test 45-Min Popup' : 'Enable 45-Min Phone Popups'}
+            </button>
+            <button
+              type="button"
+              onClick={onTriggerTestWaterPopup}
+              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+            >
+              Test Popup
+            </button>
+          </div>
+        </div>
+        <p className="mt-2.5 pt-2.5 border-t border-slate-200/70 dark:border-slate-700/60 text-[11px] text-slate-500 dark:text-slate-400">
+          Mobile tip: On Android, set battery usage to Unrestricted for reliable closed-app popups. On iPhone, open from the Home Screen icon (iOS 16.4+) to receive push popups.
+        </p>
+      </div>
+
       {/* Top Water Hero & Quick Controls */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left: Animated Bottle & Live Hydration Metrics */}

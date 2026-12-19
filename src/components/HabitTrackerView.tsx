@@ -75,6 +75,11 @@ interface HabitTrackerViewProps {
   onBulkAddRoutines: (items: DailyRoutineItem[]) => void;
   onUpdateSettings: (next: HabitSettingsDoc) => void;
   onTriggerTestWaterPopup: () => void;
+  onEnableMobileWater45Min?: () => Promise<{
+    permission: 'granted' | 'denied' | 'default' | 'unsupported';
+    pushSubscribed: boolean;
+    message: string;
+  }>;
   onSyncScheduleNow: () => void;
   onQuickAddTask: () => void;
   onQuickAddReminder: () => void;
@@ -154,6 +159,7 @@ export const HabitTrackerView: React.FC<HabitTrackerViewProps> = ({
   onBulkAddRoutines,
   onUpdateSettings,
   onTriggerTestWaterPopup,
+  onEnableMobileWater45Min,
   onSyncScheduleNow,
   onQuickAddTask,
   onQuickAddReminder
@@ -661,6 +667,7 @@ export const HabitTrackerView: React.FC<HabitTrackerViewProps> = ({
         <WaterReminderTab
           waterLogs={waterLogs}
           waterSettings={settings.water}
+          notificationSettings={settings.notifications}
           clockFormat={settings.notifications.clockFormat}
           nowParts={nowParts}
           onLogWater={onLogWater}
@@ -670,6 +677,7 @@ export const HabitTrackerView: React.FC<HabitTrackerViewProps> = ({
             onUpdateSettings({ ...settings, water: nextWater })
           }
           onTriggerTestWaterPopup={onTriggerTestWaterPopup}
+          onEnableMobileWater45Min={onEnableMobileWater45Min}
         />
       )}
 

@@ -21,21 +21,92 @@ export async function requestBrowserNotificationPermission(): Promise<BrowserNot
   }
 }
 
-export function showBrowserDesktopNotification(options: {
+export interface ShowBrowserNotificationOptions {
   title: string;
   body: string;
   tag?: string;
+  url?: string;
+  category?: string;
+  glassSizeMl?: number;
+  vibrate?: number[];
+  requireInteraction?: boolean;
+  actions?: Array<{ action: string; title: string }>;
   onClick?: () => void;
-}): boolean {
+}
+
+export function showBrowserDesktopNotification(options: ShowBrowserNotificationOptions): boolean {
   if (typeof window === 'undefined' || !('Notification' in window)) return false;
   if (Notification.permission !== 'granted') return false;
+
+  const isWater = options.category === 'WATER';
+  const glassSizeMl = options.glassSizeMl && options.glassSizeMl > 0 ? Math.round(options.glassSizeMl) : 250;
+  const tag = options.tag || `reminder-${Date.now()}`;
+
+  // Mobile Chrome & installed PWAs require ServiceWorkerRegistration.showNotification()
+  // because `new Notification(...)` throws TypeError: Illegal constructor there.
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker
+      .getRegistration()
+      .then((reg) => reg || navigator.serviceWorker.ready)
+      .then((reg) => {
+        if (!reg || typeof reg.showNotification !== 'function') {
+          throw new Error('ServiceWorker showNotification unavailable');
+        }
+        const swOptions: NotificationOptions & {
+          renotify?: boolean;
+          vibrate?: number[];
+          actions?: Array<{ action: string; title: string }>;
+        } = {
+          body: options.body,
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-192x192.png',
+          tag,
+          renotify: true,
+          requireInteraction: options.requireInteraction ?? isWater,
+          vibrate: options.vibrate ?? (isWater ? [200, 100, 200] : undefined),
+          actions:
+            options.actions ??
+            (isWater
+              ? [
+                  { action: 'LOG_WATER', title: `Drank ${glassSizeMl}ml` },
+                  { action: 'SNOOZE_WATER', title: 'Snooze 10m' }
+                ]
+              : undefined),
+          data: {
+            url: options.url || (isWater ? '/?view=HABIT_TRACKER&tab=WATER' : '/?view=HABIT_TRACKER&tab=OVERVIEW'),
+            category: options.category || 'SYSTEM',
+            glassSizeMl
+          }
+        };
+        return reg.showNotification(options.title, swOptions);
+      })
+      .catch(() => {
+        // Fallback to classic window Notification API for desktop browsers without an active SW
+        try {
+          const n = new Notification(options.title, {
+            body: options.body,
+            icon: '/pwa-192x192.png',
+            badge: '/pwa-192x192.png',
+            tag
+          });
+          n.onclick = () => {
+            window.focus();
+            if (options.onClick) options.onClick();
+            n.close();
+          };
+        } catch {
+          // ignore on restricted environments
+        }
+      });
+    return true;
+  }
 
   try {
     const n = new Notification(options.title, {
       body: options.body,
       icon: '/pwa-192x192.png',
       badge: '/pwa-192x192.png',
-      tag: options.tag || `reminder-${Date.now()}`
+      tag
     });
     n.onclick = () => {
       window.focus();
@@ -93,6 +164,24 @@ export async function fetchUserPushStatus(): Promise<{
     return { subscriptionCount: 0, hasSchedule: false, vapidConfiguredViaEnv: false };
   }
   return await resp.json();
+}
+
+export async function ensureBackgroundPushSubscription(): Promise<{
+  success: boolean;
+  message: string;
+  configuredViaEnv?: boolean;
+}> {
+  if (!isBackgroundPushSupported()) {
+    return { success: false, message: 'This browser does not support background Web Push.' };
+  }
+  if (Notification.permission !== 'granted') {
+    return { success: false, message: 'Notification permission not granted yet.' };
+  }
+  const token = await getCurrentUserIdToken();
+  if (!token) {
+    return { success: false, message: 'Sign in required for background push.' };
+  }
+  return subscribeBrowserToBackgroundPush();
 }
 
 export async function subscribeBrowserToBackgroundPush(): Promise<{

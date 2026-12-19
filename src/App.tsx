@@ -115,7 +115,10 @@ import {
   playNotificationSound
 } from './utils/habitUtils';
 import {
+  ensureBackgroundPushSubscription,
+  requestBrowserNotificationPermission,
   showBrowserDesktopNotification,
+  subscribeBrowserToBackgroundPush,
   syncScheduleToPushServer
 } from './lib/pushClient';
 import { syncReminderToGoogleCalendar, getCachedAccessToken } from './lib/googleCalendar';
@@ -3512,6 +3515,18 @@ export default function App() {
     if (s.notifications.soundEnabled && s.water.soundEnabled) {
       playNotificationSound(s.notifications.soundVolume, 'WATER');
     }
+    showBrowserDesktopNotification({
+      title: 'TIME TO DRINK WATER!',
+      body: `Drink ${s.water.glassSizeMl} ml of water. Today: ${todayWater} / ${s.water.dailyTargetMl} ml.`,
+      tag: `water-test-${Date.now()}`,
+      category: 'WATER',
+      glassSizeMl: s.water.glassSizeMl,
+      url: '/?view=HABIT_TRACKER&tab=WATER',
+      onClick: () => {
+        setCurrentView('HABIT_TRACKER');
+        setHabitSubTab('WATER');
+      }
+    });
     setActiveSmartPopup({
       occurrenceId: `test-water-${Date.now()}`,
       category: 'WATER',
@@ -3550,9 +3565,10 @@ export default function App() {
         startTime: s.water.startTime,
         endTime: s.water.endTime,
         intervalMinutes: s.water.intervalMinutes,
-        activeDays: s.water.activeDays,
+        activeDays: s.water.activeDays.length > 0 ? s.water.activeDays : [0, 1, 2, 3, 4, 5, 6],
         dailyTargetMl: s.water.dailyTargetMl,
         todayConsumedMl: todayWater,
+        glassSizeMl: s.water.glassSizeMl,
         autoPauseWhenGoalReached: s.water.autoPauseWhenGoalReached
       },
       habits: habitsRef.current
@@ -3577,12 +3593,125 @@ export default function App() {
     });
   };
 
+  const handleEnableMobileWater45Min = async (): Promise<{
+    permission: 'granted' | 'denied' | 'default' | 'unsupported';
+    pushSubscribed: boolean;
+    message: string;
+  }> => {
+    const permission = await requestBrowserNotificationPermission();
+    const s = habitSettingsRef.current;
+    const nextSettings: HabitSettingsDoc = {
+      ...s,
+      water: {
+        ...s.water,
+        enabled: true,
+        intervalMinutes: 45,
+        activeDays: s.water.activeDays.length > 0 ? s.water.activeDays : [0, 1, 2, 3, 4, 5, 6]
+      },
+      notifications: {
+        ...s.notifications,
+        inAppPopupEnabled: true,
+        desktopNotificationEnabled: permission === 'granted',
+        backgroundPushEnabled: permission === 'granted' ? true : s.notifications.backgroundPushEnabled
+      }
+    };
+
+    habitSettingsRef.current = nextSettings;
+    persistHabitSettingsState(nextSettings);
+
+    if (permission !== 'granted') {
+      const msg =
+        permission === 'denied'
+          ? 'Notifications are blocked. Enable them in your phone/browser site settings, then tap again.'
+          : permission === 'unsupported'
+          ? 'This browser does not support device popups. In-app 45-min reminders are now active.'
+          : 'Permission dismissed. In-app 45-min popups are active; tap Enable again to allow phone notifications.';
+      showToast(msg, 'info');
+      return { permission, pushSubscribed: false, message: msg };
+    }
+
+    let pushSubscribed = false;
+    let pushMsg = '';
+    if (authUserRef.current) {
+      const subRes = await subscribeBrowserToBackgroundPush();
+      pushSubscribed = subRes.success;
+      pushMsg = subRes.success
+        ? 'Every 45-minute phone water popups are active and synced for background alerts.'
+        : subRes.message;
+      if (subRes.success) {
+        syncPushScheduleToServer();
+      }
+    } else {
+      pushMsg = '45-min device popups enabled while open. Sign in to keep popups arriving when the app is closed.';
+    }
+
+    triggerTestWaterPopup();
+    showToast(pushSubscribed ? '45-min phone water popups enabled!' : pushMsg, pushSubscribed ? 'success' : 'info');
+    return { permission, pushSubscribed, message: pushMsg };
+  };
+
+  // Keep fresh handler ref for Service Worker notification action buttons (Drank Water / Snooze 10m)
+  const waterActionHandlerRef = useRef<(action: string) => void>(() => {});
+  waterActionHandlerRef.current = (action: string) => {
+    if (action === 'LOG_WATER') {
+      const ml = habitSettingsRef.current.water.glassSizeMl || 250;
+      void handleLogWater(ml, 'From phone popup');
+      showToast(`Logged ${ml} ml water from notification.`, 'success');
+    } else if (action === 'SNOOZE_WATER') {
+      const s = habitSettingsRef.current;
+      const snoozeItem: SnoozedReminderItem = {
+        id: `SNZ_${Date.now()}`,
+        occurrenceId: `water-sw-snooze-${Date.now()}`,
+        category: 'WATER',
+        sourceId: 'water-timer',
+        title: 'WATER REMINDER',
+        message: 'Snoozed water reminder is due now.',
+        triggerAtIso: new Date(Date.now() + 10 * 60_000).toISOString(),
+        snoozeMinutes: 10,
+        createdAtIso: new Date().toISOString()
+      };
+      const nextSettings: HabitSettingsDoc = {
+        ...s,
+        snoozedReminders: [snoozeItem, ...s.snoozedReminders].slice(0, 100)
+      };
+      habitSettingsRef.current = nextSettings;
+      persistHabitSettingsState(nextSettings);
+      syncPushScheduleToServer();
+      showToast('Water reminder snoozed for 10 minutes.', 'info');
+    }
+  };
+
   // Sync updated schedule to backend Web Push scheduler whenever state changes
   useEffect(() => {
     if (!authUser || !habitSettings.notifications.backgroundPushEnabled) return;
     const t = window.setTimeout(() => syncPushScheduleToServer(), 1200);
     return () => window.clearTimeout(t);
   }, [authUser, habits, habitLogs, waterLogs, dailyRoutines, habitSettings]);
+
+  // Auto-re-verify & re-subscribe device push subscription on sign-in and app resume
+  useEffect(() => {
+    if (!authUser) return;
+    const refreshSubscription = () => {
+      const s = habitSettingsRef.current;
+      if (!s.notifications.backgroundPushEnabled) return;
+      if (typeof window === 'undefined' || !('Notification' in window)) return;
+      if (Notification.permission !== 'granted') return;
+      void ensureBackgroundPushSubscription().then((res) => {
+        if (res.success) {
+          syncPushScheduleToServer();
+        }
+      });
+    };
+
+    refreshSubscription();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        refreshSubscription();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [authUser]);
 
   // Listen for Service Worker notification click messages & URL query deep-links
   useEffect(() => {
@@ -3593,13 +3722,26 @@ export default function App() {
         const tab = params.get('tab') as HabitSubTab | null;
         if (tab) setHabitSubTab(tab);
       }
+      const action = params.get('action');
+      if (action === 'LOG_WATER' || action === 'SNOOZE_WATER') {
+        setCurrentView('HABIT_TRACKER');
+        setHabitSubTab('WATER');
+        window.setTimeout(() => waterActionHandlerRef.current(action), 400);
+        params.delete('action');
+        const cleanQuery = params.toString();
+        const cleanUrl = `${window.location.pathname}${cleanQuery ? `?${cleanQuery}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, '', cleanUrl);
+      }
     } catch {}
 
     const onSwMessage = (event: MessageEvent) => {
       if (event.data?.type === 'HABIT_NOTIFICATION_CLICK') {
         setCurrentView('HABIT_TRACKER');
-        const cat = event.data?.payload?.category;
-        setHabitSubTab(cat === 'WATER' ? 'WATER' : 'HABITS');
+        const payload = event.data?.payload || {};
+        setHabitSubTab(payload.category === 'WATER' ? 'WATER' : 'HABITS');
+        if (payload.action === 'LOG_WATER' || payload.action === 'SNOOZE_WATER') {
+          waterActionHandlerRef.current(payload.action);
+        }
       }
     };
     navigator.serviceWorker?.addEventListener?.('message', onSwMessage);
@@ -3642,6 +3784,9 @@ export default function App() {
             title: popup.title,
             body: desktopBody,
             tag: popup.occurrenceId,
+            category: popup.category,
+            glassSizeMl: s.water.glassSizeMl,
+            url: `/?view=HABIT_TRACKER&tab=${targetTab}`,
             onClick: () => {
               setCurrentView('HABIT_TRACKER');
               setHabitSubTab(targetTab);
@@ -3897,6 +4042,7 @@ export default function App() {
             onBulkAddRoutines={handleBulkAddRoutines}
             onUpdateSettings={persistHabitSettingsState}
             onTriggerTestWaterPopup={triggerTestWaterPopup}
+            onEnableMobileWater45Min={handleEnableMobileWater45Min}
             onSyncScheduleNow={syncPushScheduleToServer}
             onQuickAddTask={() => handleQuickAdd()}
             onQuickAddReminder={() => handleNavigateToView('REMINDERS')}

@@ -446,7 +446,38 @@ async function startServer() {
 
   // Vite middleware for development (HMR & WS disabled to prevent WebSocket proxy errors in preview iframe)
   if (process.env.NODE_ENV !== 'production') {
+    const disableHmrClientWsPlugin = {
+      name: 'disable-hmr-client-ws',
+      enforce: 'post' as const,
+      transform(code: string, id: string) {
+        const normalizedId = id.replace(/\\/g, '/');
+        if (
+          normalizedId.includes('vite/dist/client/client.mjs') ||
+          normalizedId === '/@vite/client'
+        ) {
+          return {
+            code: code
+              .replace(
+                'transport.connect(createHMRHandler(handleMessage));',
+                '/* HMR WebSocket disabled in preview */'
+              )
+              .replace(
+                'throw new Error("send was called before connect");',
+                'return;'
+              )
+              .replace(
+                'throw new Error("invoke was called before connect");',
+                'return undefined;'
+              ),
+            map: null,
+          };
+        }
+        return null;
+      },
+    };
+
     const vite = await createViteServer({
+      plugins: [disableHmrClientWsPlugin],
       server: {
         middlewareMode: true,
         hmr: false,
