@@ -9,8 +9,11 @@ import {
   Calendar,
   Bell,
   ArrowUpRight,
-  MessageCircle
+  MessageCircle,
+  Droplets,
+  Flame
 } from 'lucide-react';
+import { SwipeableRow } from './SwipeableRow';
 import { Task, ViewMode, MainCategory, TaskStatus, ReminderItem, WhatsAppBirthdayConfig } from '../types';
 import { getTodayFormatted, sortTasksByPriorityAndDate } from '../utils/taskUtils';
 import {
@@ -45,6 +48,16 @@ interface DashboardViewProps {
   onQuickAdd: (categoryPreset?: MainCategory) => void;
   onNavigateToView: (view: ViewMode) => void;
   onNavigateToCategory: (category: MainCategory) => void;
+  waterConsumedMl?: number;
+  waterTargetMl?: number;
+  waterGlassSizeMl?: number;
+  habitsCompletedToday?: number;
+  habitsScheduledToday?: number;
+  onQuickLogWater?: (amountMl: number) => void;
+  onOpenWater?: () => void;
+  onOpenHabits?: () => void;
+  onSnoozeTaskTomorrow?: (task: Task) => void;
+  onSnoozeReminderTomorrow?: (reminder: ReminderItem) => void;
 }
 
 type ChecklistTab = 'ALL' | 'PENDING' | 'IMPORTANT' | 'NOTES' | 'COMPLETED';
@@ -103,6 +116,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   whatsappConfig = DEFAULT_WHATSAPP_BIRTHDAY_CONFIG,
   onQuickAdd,
   onNavigateToView,
+  waterConsumedMl = 0,
+  waterTargetMl = 2500,
+  waterGlassSizeMl = 250,
+  habitsCompletedToday = 0,
+  habitsScheduledToday = 0,
+  onQuickLogWater,
+  onOpenWater,
+  onOpenHabits,
+  onSnoozeTaskTomorrow,
+  onSnoozeReminderTomorrow
 }) => {
   const [activeTab, setActiveTab] = useState<ChecklistTab>('ALL');
   const today = getTodayFormatted();
@@ -285,9 +308,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const isTrackingThis = activeTimer?.taskId === task.id;
 
     return (
-      <div
+      <SwipeableRow
         key={task.id}
-        className="group flex items-center justify-between gap-4 py-3.5 px-2 -mx-2 rounded-xl hover:bg-[#F7F8FC] dark:hover:bg-slate-900/60 transition-colors"
+        rightLabel={isChecked ? 'Undo' : 'Done'}
+        leftLabel="Tomorrow"
+        onSwipeRight={() => onUpdateStatus(task.id, isChecked ? 'PENDING' : 'COMPLETED')}
+        onSwipeLeft={
+          !isChecked && onSnoozeTaskTomorrow ? () => onSnoozeTaskTomorrow(task) : undefined
+        }
+        className="rounded-xl"
+      >
+      <div
+        className="group flex items-center justify-between gap-3 sm:gap-4 py-3.5 px-2 -mx-2 rounded-xl hover:bg-[#F7F8FC] dark:hover:bg-slate-900/60 transition-colors"
       >
         {/* Left: Checkbox + Task Title & Quiet Metadata */}
         <div className="flex items-center gap-3.5 min-w-0 flex-1">
@@ -389,6 +421,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </select>
         </div>
       </div>
+      </SwipeableRow>
     );
   };
 
@@ -407,9 +440,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     );
 
     return (
-      <div
+      <SwipeableRow
         key={`rem_${item.id}`}
-        className="group flex items-center justify-between gap-4 py-3.5 px-2 -mx-2 rounded-xl hover:bg-[#F7F8FC] dark:hover:bg-slate-900/60 transition-colors"
+        rightLabel={isChecked ? 'Undo' : 'Done'}
+        leftLabel="Tomorrow"
+        onSwipeRight={
+          onToggleCompleteReminder ? () => void onToggleCompleteReminder(item) : undefined
+        }
+        onSwipeLeft={
+          !isChecked && onSnoozeReminderTomorrow
+            ? () => onSnoozeReminderTomorrow(item)
+            : undefined
+        }
+        className="rounded-xl"
+      >
+      <div
+        className="group flex items-center justify-between gap-3 sm:gap-4 py-3.5 px-2 -mx-2 rounded-xl hover:bg-[#F7F8FC] dark:hover:bg-slate-900/60 transition-colors"
       >
         <div className="flex items-center gap-3.5 min-w-0 flex-1">
           <button
@@ -516,19 +562,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </button>
         </div>
       </div>
+      </SwipeableRow>
     );
   };
 
+  const waterPct = Math.min(100, Math.round((waterConsumedMl / Math.max(1, waterTargetMl)) * 100));
+  const habitPct =
+    habitsScheduledToday > 0
+      ? Math.min(100, Math.round((habitsCompletedToday / habitsScheduledToday) * 100))
+      : 0;
+
   return (
-    <div className="max-w-3xl mx-auto py-2 pb-12 space-y-8">
+    <div className="max-w-3xl mx-auto py-1 sm:py-2 pb-12 space-y-5 sm:space-y-7">
       {/* Page Title */}
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-[26px] sm:text-[28px] font-bold tracking-tight text-[#1A1D2B] dark:text-white">
+          <h1 className="text-[24px] sm:text-[28px] font-bold tracking-tight text-[#1A1D2B] dark:text-white">
             Today Task
           </h1>
           <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5 tabular-nums">
-            {today} · Showing only today&apos;s tasks &amp; pending carry-overs
+            {today} · Showing today&apos;s tasks &amp; pending carry-overs
           </p>
         </div>
 
@@ -537,10 +590,86 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#6C47FF] dark:text-indigo-400 hover:underline cursor-pointer whitespace-nowrap"
         >
           <Clock className="w-3.5 h-3.5" />
-          <span>Daily Working Log</span>
+          <span className="hidden sm:inline">Daily Working Log</span>
+          <span className="sm:hidden">Log Time</span>
           <ArrowRight className="w-3.5 h-3.5" />
         </button>
       </div>
+
+      {/* Compact Hydration & Habit Strip */}
+      {(onOpenWater || onOpenHabits) && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {onOpenWater && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-sky-200/80 dark:border-sky-900/60 bg-sky-50/70 dark:bg-sky-950/25 px-3.5 py-2.5">
+              <button
+                type="button"
+                onClick={onOpenWater}
+                className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+              >
+                <span className="w-8 h-8 rounded-lg bg-sky-100 dark:bg-sky-900/60 text-sky-600 dark:text-sky-300 flex items-center justify-center shrink-0">
+                  <Droplets className="w-4 h-4" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline justify-between gap-2 text-xs">
+                    <span className="font-semibold text-slate-900 dark:text-white truncate">
+                      Water
+                    </span>
+                    <span className="font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300 tabular-nums shrink-0">
+                      {waterConsumedMl.toLocaleString()} / {waterTargetMl.toLocaleString()} ml
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1.5 w-full rounded-full bg-sky-200/70 dark:bg-sky-900/70 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-sky-500 transition-all duration-300"
+                      style={{ width: `${waterPct}%` }}
+                    />
+                  </div>
+                </div>
+              </button>
+              {onQuickLogWater && (
+                <button
+                  type="button"
+                  onClick={() => onQuickLogWater(waterGlassSizeMl)}
+                  className="shrink-0 px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 active:scale-95 text-white text-[11px] font-semibold tabular-nums cursor-pointer transition-all"
+                >
+                  +{waterGlassSizeMl}ml
+                </button>
+              )}
+            </div>
+          )}
+
+          {onOpenHabits && (
+            <button
+              type="button"
+              onClick={onOpenHabits}
+              className="flex items-center gap-2.5 rounded-xl border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/25 px-3.5 py-2.5 text-left hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors cursor-pointer"
+            >
+              <span className="w-8 h-8 rounded-lg bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                <Flame className="w-4 h-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-baseline justify-between gap-2 text-xs">
+                  <span className="font-semibold text-slate-900 dark:text-white truncate">
+                    Daily Habits
+                  </span>
+                  <span className="font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums shrink-0">
+                    {habitsScheduledToday > 0
+                      ? `${habitsCompletedToday} / ${habitsScheduledToday} done`
+                      : 'Open tracker'}
+                  </span>
+                </div>
+                <div className="mt-1 h-1.5 w-full rounded-full bg-emerald-200/70 dark:bg-emerald-900/70 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                    style={{ width: `${habitPct}%` }}
+                  />
+                </div>
+              </div>
+              <ArrowRight className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Reference-style Underline Tabs */}
       <div className="flex items-center gap-5 sm:gap-8 border-b border-[#ECEEF5] dark:border-slate-800 text-[13.5px] overflow-x-auto">

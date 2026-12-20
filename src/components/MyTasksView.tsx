@@ -16,6 +16,7 @@ import {
   ArrowUpRight,
   MessageCircle
 } from 'lucide-react';
+import { SwipeableRow } from './SwipeableRow';
 import {
   Task,
   TaskFilterOptions,
@@ -63,6 +64,8 @@ interface MyTasksViewProps {
   onAddCustomCategory?: (label: string) => Promise<CustomCategoryItem> | CustomCategoryItem;
   onQuickAdd: () => void;
   initialFilter?: string;
+  onSnoozeTaskTomorrow?: (task: Task) => void;
+  onSnoozeReminderTomorrow?: (reminder: ReminderItem) => void;
 }
 
 type SortKey = 'PRIORITY_DATE' | 'DUE_DATE' | 'NEWEST' | 'TITLE';
@@ -119,7 +122,9 @@ export const MyTasksView: React.FC<MyTasksViewProps> = ({
   customCategories = [],
   onAddCustomCategory,
   onQuickAdd,
-  initialFilter
+  initialFilter,
+  onSnoozeTaskTomorrow,
+  onSnoozeReminderTomorrow
 }) => {
   const safeTasks = tasks || [];
   const today = getTodayFormatted();
@@ -631,8 +636,18 @@ export const MyTasksView: React.FC<MyTasksViewProps> = ({
               const assigneeLabel = task.assignedTo || task.contact?.personName || '';
 
               return (
-                <div
+                <SwipeableRow
                   key={task.id}
+                  rightLabel={isCompleted ? 'Undo' : 'Done'}
+                  leftLabel="Tomorrow"
+                  onSwipeRight={() => onUpdateStatus(task.id, isCompleted ? 'PENDING' : 'COMPLETED')}
+                  onSwipeLeft={
+                    !isCompleted && onSnoozeTaskTomorrow
+                      ? () => onSnoozeTaskTomorrow(task)
+                      : undefined
+                  }
+                >
+                <div
                   className="transition-colors hover:bg-[#FAFBFD] dark:hover:bg-slate-800/40"
                 >
                   {/* Primary Row */}
@@ -951,6 +966,7 @@ export const MyTasksView: React.FC<MyTasksViewProps> = ({
                     </div>
                   )}
                 </div>
+                </SwipeableRow>
               );
             })}
 
@@ -967,8 +983,20 @@ export const MyTasksView: React.FC<MyTasksViewProps> = ({
               );
 
               return (
-                <div
+                <SwipeableRow
                   key={`rem_${item.id}`}
+                  rightLabel={isCompleted ? 'Undo' : 'Done'}
+                  leftLabel="Tomorrow"
+                  onSwipeRight={
+                    onToggleCompleteReminder ? () => void onToggleCompleteReminder(item) : undefined
+                  }
+                  onSwipeLeft={
+                    !isCompleted && onSnoozeReminderTomorrow
+                      ? () => onSnoozeReminderTomorrow(item)
+                      : undefined
+                  }
+                >
+                <div
                   className="transition-colors hover:bg-[#FAFBFD] dark:hover:bg-slate-800/40"
                 >
                   <div className="grid grid-cols-1 md:grid-cols-12 items-start md:items-center gap-3 px-4 py-3.5">
@@ -1127,6 +1155,7 @@ export const MyTasksView: React.FC<MyTasksViewProps> = ({
                     </div>
                   </div>
                 </div>
+                </SwipeableRow>
               );
             })}
           </div>

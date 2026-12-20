@@ -161,6 +161,8 @@ import { FirebaseAuthGate } from './components/FirebaseAuthGate';
 import { HabitTrackerView } from './components/HabitTrackerView';
 import { SmartReminderPopup } from './components/SmartReminderPopup';
 import { OfflineIndicator } from './components/PWAControls';
+import { MobileBottomNav } from './components/MobileBottomNav';
+import { MobileQuickAddFab } from './components/MobileQuickAddFab';
 
 const STORAGE_KEY = 'exec_portal_tasks_v2';
 const LEGACY_STORAGE_KEY = 'exec_portal_tasks_v1';
@@ -211,6 +213,8 @@ export default function App() {
   const [isAuthReady, setIsAuthReady] = useState<boolean>(false);
   const [isLocalMode, setIsLocalMode] = useState<boolean>(false);
   const [isLoadingDb, setIsLoadingDb] = useState<boolean>(true);
+  const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
+  const [isFlushingSync, setIsFlushingSync] = useState<boolean>(false);
   const isMysqlConnectedRef = useRef<boolean>(false);
   const isPurgingLegacyRef = useRef<boolean>(false);
   const migratedUidRef = useRef<string | null>(null);
@@ -505,15 +509,18 @@ export default function App() {
     return { tasks: {}, meetings: {}, reminders: {} };
   };
 
+  const countPendingQueueItems = (queue: PendingSyncQueue): number =>
+    Object.keys(queue.tasks).length +
+    Object.keys(queue.meetings).length +
+    Object.keys(queue.reminders || {}).length +
+    (queue.momTemplate ? 1 : 0) +
+    (queue.appPrefs ? 1 : 0);
+
   const writePendingQueue = (queue: PendingSyncQueue) => {
     try {
-      const hasAny =
-        Object.keys(queue.tasks).length > 0 ||
-        Object.keys(queue.meetings).length > 0 ||
-        Object.keys(queue.reminders || {}).length > 0 ||
-        Boolean(queue.momTemplate) ||
-        Boolean(queue.appPrefs);
-      if (hasAny) {
+      const count = countPendingQueueItems(queue);
+      setPendingSyncCount(count);
+      if (count > 0) {
         localStorage.setItem(PENDING_SYNC_KEY, JSON.stringify(queue));
       } else {
         localStorage.removeItem(PENDING_SYNC_KEY);
@@ -775,10 +782,12 @@ export default function App() {
       !q.momTemplate &&
       !q.appPrefs
     ) {
+      setPendingSyncCount(0);
       return;
     }
 
     isFlushingPendingRef.current = true;
+    setIsFlushingSync(true);
     try {
       if (pendingTasks.length > 0) {
         await batchPersistTasksAuto(pendingTasks);
@@ -813,10 +822,12 @@ export default function App() {
       console.warn('Deferred retry queue still waiting for database connection:', err);
     } finally {
       isFlushingPendingRef.current = false;
+      setIsFlushingSync(false);
     }
   };
 
   useEffect(() => {
+    setPendingSyncCount(countPendingQueueItems(readPendingQueue()));
     if (!isAuthReady || !authUser) return;
     flushPendingSyncQueue();
     const handleOnline = () => {
@@ -1560,6 +1571,53 @@ export default function App() {
         );
       }
     }
+  };
+
+  const getTomorrowDateStr = (): string => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+
+  const handleSnoozeTaskTomorrow = async (task: Task) => {
+    const tomorrow = getTomorrowDateStr();
+    const updated: Task = {
+      ...task,
+      dueDate: tomorrow,
+      status: task.status === 'OVERDUE' ? 'PENDING' : task.status,
+      activityLogs: [
+        {
+          id: `act_${Date.now()}`,
+          action: 'Rescheduled',
+          description: `Moved due date to ${tomorrow}.`,
+          timestamp: new Date().toLocaleString()
+        },
+        ...(task.activityLogs || [])
+      ]
+    };
+    setTasks(prev => prev.map(t => t.id === task.id ? updated : t));
+    if (selectedTask?.id === task.id) setSelectedTask(updated);
+    showToast(`Moved "${task.title}" to tomorrow (${tomorrow}).`, 'info');
+    try {
+      await persistTaskAuto(updated);
+    } catch {}
+  };
+
+  const handleSnoozeReminderTomorrow = async (reminder: ReminderItem) => {
+    const tomorrow = getTomorrowDateStr();
+    const updated: ReminderItem = {
+      ...reminder,
+      date: tomorrow,
+      updatedAt: new Date().toISOString()
+    };
+    setReminders(prev => prev.map(r => r.id === reminder.id ? updated : r));
+    showToast(`Snoozed "${reminder.title}" to tomorrow (${tomorrow}).`, 'info');
+    try {
+      await persistReminderAuto(updated);
+    } catch {}
   };
 
   const handleUpdateCategory = async (taskId: string, newCategory: MainCategory) => {
@@ -4049,7 +4107,22 @@ export default function App() {
           />
         );
 
-      case 'DASHBOARD':
+      case 'DASHBOARD': {
+        const nowParts = getZonedNowParts(
+          habitSettings.notifications.timezone,
+          habitSettings.notifications.clockFormat
+        );
+        const todayWaterMl = waterLogs
+          .filter((w) => w.date === nowParts.dateStr)
+          .reduce((sum, w) => sum + w.amountMl, 0);
+        const scheduledHabitsToday = habits.filter(
+          (h) => h.status === 'ACTIVE' && isHabitScheduledForDate(h, nowParts.dateStr)
+        );
+        const completedHabitsToday = scheduledHabitsToday.filter((h) =>
+          habitLogs.some(
+            (l) => l.habitId === h.id && l.date === nowParts.dateStr && l.status === 'COMPLETED'
+          )
+        ).length;
         return (
           <DashboardView
             tasks={tasks.filter(t => !isBrainCampusTask(t))}
@@ -4065,8 +4138,25 @@ export default function App() {
             onQuickAdd={handleQuickAdd}
             onNavigateToView={handleNavigateToView}
             onNavigateToCategory={handleNavigateToCategory}
+            waterConsumedMl={todayWaterMl}
+            waterTargetMl={habitSettings.water.dailyTargetMl}
+            waterGlassSizeMl={habitSettings.water.glassSizeMl}
+            habitsCompletedToday={completedHabitsToday}
+            habitsScheduledToday={scheduledHabitsToday.length}
+            onQuickLogWater={(ml) => void handleLogWater(ml, 'From Today Task')}
+            onOpenWater={() => {
+              setHabitSubTab('WATER');
+              setCurrentView('HABIT_TRACKER');
+            }}
+            onOpenHabits={() => {
+              setHabitSubTab('HABITS');
+              setCurrentView('HABIT_TRACKER');
+            }}
+            onSnoozeTaskTomorrow={(t) => void handleSnoozeTaskTomorrow(t)}
+            onSnoozeReminderTomorrow={(r) => void handleSnoozeReminderTomorrow(r)}
           />
         );
+      }
 
       case 'DAILY_WORKING':
         return (
@@ -4291,6 +4381,8 @@ export default function App() {
             customCategories={customCategories}
             onAddCustomCategory={handleAddCustomCategory}
             onQuickAdd={() => handleQuickAdd()}
+            onSnoozeTaskTomorrow={(t) => void handleSnoozeTaskTomorrow(t)}
+            onSnoozeReminderTomorrow={(r) => void handleSnoozeReminderTomorrow(r)}
           />
         );
     }
@@ -4378,6 +4470,13 @@ export default function App() {
           onToggleRightPanel={() => setIsRightPanelOpen(prev => !prev)}
         />
 
+        {/* Inline Offline Caching & Sync Status Banner */}
+        <OfflineIndicator
+          pendingCount={pendingSyncCount}
+          isSyncing={isFlushingSync}
+          onRetrySync={() => void flushPendingSyncQueue()}
+        />
+
         {/* Floating Auto-Sync Notification Banner */}
         {toastNotification && (
           <div className={`fixed top-16 right-4 z-50 max-w-md ${
@@ -4405,7 +4504,7 @@ export default function App() {
         )}
 
         {/* Main Scrollable Workspace */}
-        <main className="flex-1 min-w-0 overflow-y-auto px-5 py-6 sm:px-8 sm:py-7 lg:px-10 custom-scrollbar">
+        <main className="flex-1 min-w-0 overflow-y-auto px-4 py-4 pb-28 sm:px-8 sm:py-7 lg:px-10 lg:pb-7 custom-scrollbar">
           <div className="max-w-5xl mx-auto w-full min-w-0">
             {renderMainContent()}
           </div>
@@ -4596,8 +4695,52 @@ export default function App() {
         onDismiss={() => setActiveSmartPopup(null)}
       />
 
-      {/* PWA Offline & Sync Status Indicator */}
-      <OfflineIndicator />
+      {/* Mobile Floating Quick-Add Action Button & Bottom Navigation */}
+      {(() => {
+        const nowParts = getZonedNowParts(
+          habitSettings.notifications.timezone,
+          habitSettings.notifications.clockFormat
+        );
+        const todayWaterMl = waterLogs
+          .filter((w) => w.date === nowParts.dateStr)
+          .reduce((sum, w) => sum + w.amountMl, 0);
+        const waterPct = Math.round(
+          (todayWaterMl / Math.max(1, habitSettings.water.dailyTargetMl)) * 100
+        );
+        const pendingTasksCount = tasks.filter(
+          (t) => !t.isArchived && t.status !== 'COMPLETED' && !isBrainCampusTask(t)
+        ).length;
+        const brainCampusCount = tasks.filter(
+          (t) => !t.isArchived && t.status !== 'COMPLETED' && isBrainCampusTask(t)
+        ).length;
+        return (
+          <>
+            <MobileQuickAddFab
+              glassSizeMl={habitSettings.water.glassSizeMl}
+              todayWaterMl={todayWaterMl}
+              waterTargetMl={habitSettings.water.dailyTargetMl}
+              onLogWater={(ml) => void handleLogWater(ml, 'Quick FAB')}
+              onAddTask={() => handleQuickAdd()}
+              onAddReminder={() => handleNavigateToView('REMINDERS')}
+            />
+            <MobileBottomNav
+              currentView={currentView}
+              habitSubTab={habitSubTab}
+              pendingTasksCount={pendingTasksCount}
+              brainCampusCount={brainCampusCount}
+              waterPct={waterPct}
+              onNavigateToday={() => handleNavigateToView('DASHBOARD')}
+              onNavigateWater={() => {
+                setHabitSubTab('WATER');
+                setCurrentView('HABIT_TRACKER');
+              }}
+              onNavigateTasks={() => handleNavigateToView('MY_TASKS')}
+              onNavigateBrainCampus={() => handleNavigateToView('INNOVATION_HUB')}
+              onOpenMore={() => setIsSidebarOpen(true)}
+            />
+          </>
+        );
+      })()}
 
     </div>
   );
