@@ -35,16 +35,25 @@ import {
   AlertCircle,
   Briefcase,
   CheckSquare,
-  Printer
+  Printer,
+  MessageCircle
 } from 'lucide-react';
-import { Task, TaskStatus, Attachment } from '../types';
+import { Task, TaskStatus, Attachment, AssigneeContact, WhatsAppBirthdayConfig } from '../types';
 import { TaskPrintModal } from './TaskPrintModal';
-import { 
-  getCategoryBadgeStyle, 
-  getPriorityBadgeStyle, 
+import {
+  getCategoryBadgeStyle,
+  getPriorityBadgeStyle,
   getStatusBadgeStyle,
-  getTodayFormatted 
+  getTodayFormatted
 } from '../utils/taskUtils';
+import {
+  DEFAULT_WHATSAPP_BIRTHDAY_CONFIG,
+  buildMailtoUrl,
+  buildWhatsAppShareUrl,
+  formatWhatsAppDisplay,
+  getTaskWhatsAppContact,
+  renderTaskWhatsAppMessage
+} from '../utils/whatsappBirthdayUtils';
 
 interface TaskDetailModalProps {
   task: Task | null;
@@ -58,6 +67,8 @@ interface TaskDetailModalProps {
   onAddFollowUpLog: (taskId: string, logNote: string, nextDate?: string) => void;
   onAddAttachment?: (taskId: string, attachment: Attachment) => void;
   onDeleteAttachment?: (taskId: string, attachmentId: string) => void;
+  staffMaster?: AssigneeContact[];
+  whatsappConfig?: WhatsAppBirthdayConfig;
 }
 
 export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
@@ -71,7 +82,9 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   onAddNote,
   onAddFollowUpLog,
   onAddAttachment,
-  onDeleteAttachment
+  onDeleteAttachment,
+  staffMaster = [],
+  whatsappConfig = DEFAULT_WHATSAPP_BIRTHDAY_CONFIG
 }) => {
   const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'DOCUMENTS' | 'TIMELINE' | 'CONTACT' | 'NOTES'>('OVERVIEW');
   const [newNoteInput, setNewNoteInput] = useState('');
@@ -364,7 +377,41 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
 
                 <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200/80 dark:border-slate-800">
                   <span className="text-[11px] text-slate-400 font-semibold block">Assigned To</span>
-                  <span className="text-sm font-bold text-slate-900 dark:text-slate-100">{task.assignedTo || 'Unassigned'}</span>
+                  <span className="text-sm font-bold text-slate-900 dark:text-slate-100 block">{task.assignedTo || 'Unassigned'}</span>
+                  {(() => {
+                    const resolved = getTaskWhatsAppContact(task, staffMaster);
+                    if (!task.assignedTo && !resolved.phone && !resolved.email) return null;
+                    const msg = renderTaskWhatsAppMessage(
+                      task,
+                      staffMaster,
+                      whatsappConfig,
+                      task.followUpRequired ? 'FOLLOW_UP' : 'ASSIGN'
+                    );
+                    const waHref = buildWhatsAppShareUrl(resolved.phone, msg, whatsappConfig.defaultCountryCode);
+                    const mailHref = buildMailtoUrl(resolved.email, `Task: ${task.title}`, msg);
+                    return (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <a
+                          href={waHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-[10.5px] font-semibold hover:bg-emerald-100"
+                        >
+                          <MessageCircle className="w-3 h-3" />
+                          WhatsApp
+                        </a>
+                        {mailHref && (
+                          <a
+                            href={mailHref}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-[#6C47FF] dark:text-indigo-300 text-[10.5px] font-semibold hover:bg-indigo-100"
+                          >
+                            <Mail className="w-3 h-3" />
+                            Email
+                          </a>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200/80 dark:border-slate-800">
@@ -752,17 +799,52 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
           {activeTab === 'CONTACT' && task.contact && (
             <div className="space-y-6">
               <div className="p-4 bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800 rounded-xl space-y-3">
-                <h4 className="font-bold text-purple-900 dark:text-purple-200 text-xs uppercase tracking-wider flex items-center gap-1.5">
-                  <User className="w-4 h-4 text-purple-600" /> Contact Details
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div><span className="text-purple-700 dark:text-purple-400">Person Name:</span> <strong className="text-purple-950 dark:text-purple-100">{task.contact.personName}</strong></div>
-                  <div><span className="text-purple-700 dark:text-purple-400">Department / Org:</span> <strong className="text-purple-950 dark:text-purple-100">{task.contact.departmentOrOrg}</strong></div>
-                  <div><span className="text-purple-700 dark:text-purple-400">Contact Method:</span> <strong className="text-purple-950 dark:text-purple-100">{task.contact.contactType}</strong></div>
-                  <div><span className="text-purple-700 dark:text-purple-400">Phone:</span> <strong className="text-purple-950 dark:text-purple-100">{task.contact.phone || 'N/A'}</strong></div>
-                  <div><span className="text-purple-700 dark:text-purple-400">Email:</span> <strong className="text-purple-950 dark:text-purple-100">{task.contact.email || 'N/A'}</strong></div>
-                  <div><span className="text-purple-700 dark:text-purple-400">Next Follow-up Date:</span> <strong className="text-purple-950 dark:text-purple-100 font-bold">{task.contact.nextFollowUpDate || 'N/A'}</strong></div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="font-bold text-purple-900 dark:text-purple-200 text-xs uppercase tracking-wider flex items-center gap-1.5">
+                    <User className="w-4 h-4 text-purple-600" /> Contact Details
+                  </h4>
+                  {(() => {
+                    const resolved = getTaskWhatsAppContact(task, staffMaster);
+                    const msg = renderTaskWhatsAppMessage(task, staffMaster, whatsappConfig, 'FOLLOW_UP');
+                    const waHref = buildWhatsAppShareUrl(resolved.phone, msg, whatsappConfig.defaultCountryCode);
+                    const mailHref = buildMailtoUrl(resolved.email, `Follow-up: ${task.title}`, msg);
+                    return (
+                      <div className="flex items-center gap-1.5">
+                        <a
+                          href={waHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition-colors"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          Send WhatsApp Reminder
+                        </a>
+                        {mailHref && (
+                          <a
+                            href={mailHref}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-[#6C47FF] dark:text-indigo-300 text-[11px] font-semibold hover:bg-indigo-50"
+                          >
+                            <Mail className="w-3.5 h-3.5" />
+                            Email
+                          </a>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
+                {(() => {
+                  const resolved = getTaskWhatsAppContact(task, staffMaster);
+                  return (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div><span className="text-purple-700 dark:text-purple-400">Person Name:</span> <strong className="text-purple-950 dark:text-purple-100">{resolved.name || task.contact.personName}</strong></div>
+                      <div><span className="text-purple-700 dark:text-purple-400">Department / Org:</span> <strong className="text-purple-950 dark:text-purple-100">{resolved.department || task.contact.departmentOrOrg || 'N/A'}</strong></div>
+                      <div><span className="text-purple-700 dark:text-purple-400">Contact Method:</span> <strong className="text-purple-950 dark:text-purple-100">{task.contact.contactType}</strong></div>
+                      <div><span className="text-purple-700 dark:text-purple-400">Phone / WhatsApp:</span> <strong className="text-purple-950 dark:text-purple-100 font-mono">{resolved.phone ? formatWhatsAppDisplay(resolved.phone, whatsappConfig.defaultCountryCode) : 'N/A'}</strong></div>
+                      <div><span className="text-purple-700 dark:text-purple-400">Email:</span> <strong className="text-purple-950 dark:text-purple-100 font-mono">{resolved.email || 'N/A'}</strong></div>
+                      <div><span className="text-purple-700 dark:text-purple-400">Next Follow-up Date:</span> <strong className="text-purple-950 dark:text-purple-100 font-bold">{task.contact.nextFollowUpDate || 'N/A'}</strong></div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Log Follow-up Activity */}

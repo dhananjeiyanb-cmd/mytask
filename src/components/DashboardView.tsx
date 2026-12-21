@@ -14,7 +14,7 @@ import {
   Flame
 } from 'lucide-react';
 import { SwipeableRow } from './SwipeableRow';
-import { Task, ViewMode, MainCategory, TaskStatus, ReminderItem, WhatsAppBirthdayConfig } from '../types';
+import { AssigneeContact, Task, ViewMode, MainCategory, TaskStatus, ReminderItem, WhatsAppBirthdayConfig } from '../types';
 import { getTodayFormatted, sortTasksByPriorityAndDate } from '../utils/taskUtils';
 import {
   findLinkedTaskForReminder,
@@ -29,6 +29,8 @@ import {
   DEFAULT_WHATSAPP_BIRTHDAY_CONFIG,
   buildWhatsAppShareUrl,
   getEffectiveWhatsAppNumber,
+  getTaskWhatsAppContact,
+  renderTaskWhatsAppMessage,
   renderWhatsAppMessageForReminder
 } from '../utils/whatsappBirthdayUtils';
 import { isBrandEquityReminderId } from '../utils/brandEquityReminders';
@@ -45,6 +47,7 @@ interface DashboardViewProps {
   onToggleCompleteReminder?: (reminder: ReminderItem) => Promise<void>;
   onConvertReminderToFollowUp?: (reminder: ReminderItem) => Promise<Task | undefined>;
   whatsappConfig?: WhatsAppBirthdayConfig;
+  staffMaster?: AssigneeContact[];
   onQuickAdd: (categoryPreset?: MainCategory) => void;
   onNavigateToView: (view: ViewMode) => void;
   onNavigateToCategory: (category: MainCategory) => void;
@@ -114,6 +117,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onToggleCompleteReminder,
   onConvertReminderToFollowUp,
   whatsappConfig = DEFAULT_WHATSAPP_BIRTHDAY_CONFIG,
+  staffMaster = [],
   onQuickAdd,
   onNavigateToView,
   waterConsumedMl = 0,
@@ -387,8 +391,34 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        {/* Right: Quick Start Timer + Pastel Status Selector */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        {/* Right: Quick WhatsApp + Start Timer + Pastel Status Selector */}
+        <div className="flex items-center gap-2 shrink-0">
+          {!isChecked && (task.assignedTo || task.contact?.personName || task.followUpRequired) && (() => {
+            const resolved = getTaskWhatsAppContact(task, staffMaster);
+            if (!resolved.phone && !task.assignedTo && !task.followUpRequired) return null;
+            const waHref = buildWhatsAppShareUrl(
+              resolved.phone,
+              renderTaskWhatsAppMessage(
+                task,
+                staffMaster,
+                whatsappConfig,
+                task.followUpRequired ? 'FOLLOW_UP' : 'ASSIGN'
+              ),
+              whatsappConfig.defaultCountryCode
+            );
+            return (
+              <a
+                href={waHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                title={`Send WhatsApp reminder to ${resolved.name}`}
+                className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 p-1.5 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 rounded-lg transition-all"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+              </a>
+            );
+          })()}
           {onStartTimer && !isChecked && (
             <button
               type="button"

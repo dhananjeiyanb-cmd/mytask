@@ -111,7 +111,11 @@ export interface AssigneeContact {
   id: string;
   name: string;
   email: string;
+  phone?: string;
   department?: string;
+  designation?: string;
+  whatsappEnabled?: boolean;
+  notes?: string;
 }
 
 export type MeetingPointType = 'DISCUSSION' | 'ACTION_ITEM' | 'FOLLOW_UP' | 'DECISION';
@@ -237,6 +241,8 @@ export interface Task {
   priority: Priority;
   status: TaskStatus;
   assignedTo?: string;
+  assignedEmail?: string;
+  assignedPhone?: string;
   createdDate: string;
   startDate?: string;
   dueDate: string;
@@ -357,6 +363,8 @@ export interface WhatsAppBirthdayConfig {
   timezone: string;             // Default 'Asia/Kolkata'
   activeTemplateId: string;
   templates: WhatsAppBirthdayTemplate[];
+  taskReminderTemplate?: string;
+  followUpReminderTemplate?: string;
   deliveryLogs?: WhatsAppDeliveryLog[];
   updatedAt?: string;
 }

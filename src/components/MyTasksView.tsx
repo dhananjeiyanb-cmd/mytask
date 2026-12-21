@@ -25,7 +25,8 @@ import {
   TaskStatus,
   CustomCategoryItem,
   ReminderItem,
-  WhatsAppBirthdayConfig
+  WhatsAppBirthdayConfig,
+  AssigneeContact
 } from '../types';
 import {
   filterTasks,
@@ -45,6 +46,8 @@ import {
   DEFAULT_WHATSAPP_BIRTHDAY_CONFIG,
   buildWhatsAppShareUrl,
   getEffectiveWhatsAppNumber,
+  getTaskWhatsAppContact,
+  renderTaskWhatsAppMessage,
   renderWhatsAppMessageForReminder
 } from '../utils/whatsappBirthdayUtils';
 import { isBrandEquityReminderId } from '../utils/brandEquityReminders';
@@ -59,6 +62,7 @@ interface MyTasksViewProps {
   onConvertReminderToFollowUp?: (reminder: ReminderItem) => Promise<Task | undefined>;
   onOpenReminders?: () => void;
   whatsappConfig?: WhatsAppBirthdayConfig;
+  staffMaster?: AssigneeContact[];
   onUpdateCategory?: (taskId: string, newCategory: MainCategory) => void;
   customCategories?: CustomCategoryItem[];
   onAddCustomCategory?: (label: string) => Promise<CustomCategoryItem> | CustomCategoryItem;
@@ -118,6 +122,7 @@ export const MyTasksView: React.FC<MyTasksViewProps> = ({
   onConvertReminderToFollowUp,
   onOpenReminders,
   whatsappConfig = DEFAULT_WHATSAPP_BIRTHDAY_CONFIG,
+  staffMaster = [],
   onUpdateCategory,
   customCategories = [],
   onAddCustomCategory,
@@ -634,6 +639,22 @@ export const MyTasksView: React.FC<MyTasksViewProps> = ({
               const notesCount = task.notes?.length || 0;
               const attachmentsCount = task.attachments?.length || 0;
               const assigneeLabel = task.assignedTo || task.contact?.personName || '';
+              const waContact = getTaskWhatsAppContact(task, staffMaster);
+              const showTaskWa =
+                !isCompleted &&
+                Boolean(waContact.phone) &&
+                Boolean(task.assignedTo || task.contact?.personName || task.followUpRequired);
+              const taskWaHref = showTaskWa
+                ? buildWhatsAppShareUrl(
+                    waContact.phone,
+                    renderTaskWhatsAppMessage(
+                      task,
+                      staffMaster,
+                      whatsappConfig,
+                      task.followUpRequired ? 'FOLLOW_UP' : 'ASSIGN'
+                    )
+                  )
+                : '';
 
               return (
                 <SwipeableRow
@@ -741,6 +762,22 @@ export const MyTasksView: React.FC<MyTasksViewProps> = ({
                               <span className="text-amber-600 dark:text-amber-400 font-medium tabular-nums">
                                 Follow-up {task.contact.nextFollowUpDate}
                               </span>
+                            </>
+                          )}
+                          {showTaskWa && taskWaHref && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <a
+                                href={taskWaHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={e => e.stopPropagation()}
+                                title={`Send WhatsApp reminder to ${waContact.name || assigneeLabel}`}
+                                className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 hover:underline font-semibold"
+                              >
+                                <MessageCircle className="w-3 h-3" />
+                                <span>WhatsApp</span>
+                              </a>
                             </>
                           )}
                         </div>

@@ -1408,6 +1408,8 @@ export default function App() {
         dueDate: taskData.dueDate || '',
         reminderDate: taskData.reminderDate || undefined,
         assignedTo: taskData.assignedTo || '',
+        assignedEmail: taskData.assignedEmail || '',
+        assignedPhone: taskData.assignedPhone || '',
         relatedOrganization: taskData.relatedOrganization || '',
         estimatedTimeHours: taskData.estimatedTimeHours || 1,
         createdDate: taskData.createdDate || getTodayFormatted(),
@@ -2390,23 +2392,68 @@ export default function App() {
     }
   };
 
-  // Team / Assignee Email Directory handlers (auto-saved to Firestore + AWS MySQL)
+  // Staff Master / Assignee Directory handlers (auto-saved to Firestore + AWS MySQL)
   const handleAddAssigneeContact = async (
     contactInput: Omit<AssigneeContact, 'id'>
   ): Promise<AssigneeContact> => {
-    const cleanEmail = contactInput.email.trim().toLowerCase();
-    const cleanName = contactInput.name.trim() || cleanEmail.split('@')[0];
-    const existing = assigneeDirectoryRef.current.find(
-      c => c.email.toLowerCase() === cleanEmail
-    );
+    const cleanEmail = (contactInput.email || '').trim().toLowerCase();
+    const cleanPhone = (contactInput.phone || '').trim();
+    const phoneDigits = cleanPhone.replace(/\D/g, '').slice(-10);
+    const cleanName =
+      (contactInput.name || '').trim() ||
+      (cleanEmail ? cleanEmail.split('@')[0] : '') ||
+      cleanPhone ||
+      'Staff Member';
+    const cleanDepartment = contactInput.department?.trim() || undefined;
+    const cleanDesignation = contactInput.designation?.trim() || undefined;
+    const cleanNotes = contactInput.notes?.trim() || undefined;
+
+    const existing = assigneeDirectoryRef.current.find(c => {
+      if (cleanEmail && c.email && c.email.trim().toLowerCase() === cleanEmail) return true;
+      const existingDigits = (c.phone || '').replace(/\D/g, '').slice(-10);
+      if (phoneDigits.length >= 10 && existingDigits === phoneDigits) return true;
+      return false;
+    });
+
     if (existing) {
-      return existing;
+      const merged: AssigneeContact = {
+        ...existing,
+        name: cleanName || existing.name,
+        email: cleanEmail || existing.email || '',
+        phone: cleanPhone || existing.phone,
+        department: cleanDepartment ?? existing.department,
+        designation: cleanDesignation ?? existing.designation,
+        whatsappEnabled:
+          contactInput.whatsappEnabled !== undefined
+            ? contactInput.whatsappEnabled
+            : existing.whatsappEnabled !== false,
+        notes: cleanNotes ?? existing.notes
+      };
+      const nextList = assigneeDirectoryRef.current
+        .map(c => (c.id === existing.id ? merged : c))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      assigneeDirectoryRef.current = nextList;
+      setAssigneeDirectory(nextList);
+      await persistAppPrefsAuto({
+        isDarkMode,
+        activeTimer,
+        assigneeDirectory: nextList,
+        customCategories: customCategoriesRef.current,
+        whatsappBirthdayConfig: whatsappBirthdayConfigRef.current
+      });
+      showToast(`Updated "${merged.name}" in Staff Master.`, 'success');
+      return merged;
     }
+
     const created: AssigneeContact = {
       id: `asgn_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
       name: cleanName,
       email: cleanEmail,
-      department: contactInput.department
+      phone: cleanPhone || undefined,
+      department: cleanDepartment,
+      designation: cleanDesignation,
+      whatsappEnabled: contactInput.whatsappEnabled !== false,
+      notes: cleanNotes
     };
     const nextList = [...assigneeDirectoryRef.current, created].sort((a, b) =>
       a.name.localeCompare(b.name)
@@ -2417,10 +2464,46 @@ export default function App() {
       isDarkMode,
       activeTimer,
       assigneeDirectory: nextList,
-      customCategories: customCategoriesRef.current
+      customCategories: customCategoriesRef.current,
+      whatsappBirthdayConfig: whatsappBirthdayConfigRef.current
     });
-    showToast(`Saved "${created.name}" (${created.email}) to email dropdown!`, 'success');
+    const detail = created.phone || created.email;
+    showToast(
+      `Saved "${created.name}"${detail ? ` (${detail})` : ''} to Staff Master!`,
+      'success'
+    );
     return created;
+  };
+
+  const handleUpdateAssigneeContact = async (
+    updated: AssigneeContact
+  ): Promise<AssigneeContact> => {
+    const cleanEmail = (updated.email || '').trim().toLowerCase();
+    const cleanPhone = (updated.phone || '').trim();
+    const normalized: AssigneeContact = {
+      ...updated,
+      name: (updated.name || '').trim() || cleanEmail.split('@')[0] || cleanPhone || 'Staff Member',
+      email: cleanEmail,
+      phone: cleanPhone || undefined,
+      department: updated.department?.trim() || undefined,
+      designation: updated.designation?.trim() || undefined,
+      whatsappEnabled: updated.whatsappEnabled !== false,
+      notes: updated.notes?.trim() || undefined
+    };
+    const nextList = assigneeDirectoryRef.current
+      .map(c => (c.id === normalized.id ? normalized : c))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    assigneeDirectoryRef.current = nextList;
+    setAssigneeDirectory(nextList);
+    await persistAppPrefsAuto({
+      isDarkMode,
+      activeTimer,
+      assigneeDirectory: nextList,
+      customCategories: customCategoriesRef.current,
+      whatsappBirthdayConfig: whatsappBirthdayConfigRef.current
+    });
+    showToast(`Updated "${normalized.name}" in Staff Master.`, 'success');
+    return normalized;
   };
 
   const handleRemoveAssigneeContact = async (contactId: string) => {
@@ -2431,9 +2514,10 @@ export default function App() {
       isDarkMode,
       activeTimer,
       assigneeDirectory: nextList,
-      customCategories: customCategoriesRef.current
+      customCategories: customCategoriesRef.current,
+      whatsappBirthdayConfig: whatsappBirthdayConfigRef.current
     });
-    showToast('Removed email from dropdown directory.', 'info');
+    showToast('Removed staff member from Staff Master.', 'info');
   };
 
   // Custom Category handlers (auto-saved to Firestore + AWS MySQL + localStorage)
@@ -4135,6 +4219,7 @@ export default function App() {
             onToggleCompleteReminder={handleToggleCompleteReminder}
             onConvertReminderToFollowUp={handleConvertReminderToFollowUp}
             whatsappConfig={whatsappBirthdayConfig}
+            staffMaster={assigneeDirectory}
             onQuickAdd={handleQuickAdd}
             onNavigateToView={handleNavigateToView}
             onNavigateToCategory={handleNavigateToCategory}
@@ -4260,6 +4345,12 @@ export default function App() {
             onUpdateStatus={handleUpdateStatus}
             onQuickAdd={handleQuickAdd}
             onAddFollowUpLog={handleAddFollowUpLog}
+            staffMaster={assigneeDirectory}
+            whatsappConfig={whatsappBirthdayConfig}
+            onAddStaff={handleAddAssigneeContact}
+            onUpdateStaff={handleUpdateAssigneeContact}
+            onRemoveStaff={handleRemoveAssigneeContact}
+            onSaveWhatsAppConfig={handleSaveWhatsAppConfig}
           />
         );
 
@@ -4310,6 +4401,8 @@ export default function App() {
             onAddCustomCategory={handleAddCustomCategory}
             onQuickAdd={() => handleQuickAdd('TOP_PRIORITY')}
             initialFilter="CRITICAL"
+            whatsappConfig={whatsappBirthdayConfig}
+            staffMaster={assigneeDirectory}
           />
         );
 
@@ -4323,6 +4416,8 @@ export default function App() {
             customCategories={customCategories}
             onAddCustomCategory={handleAddCustomCategory}
             onQuickAdd={() => handleQuickAdd('INSTITUTIONAL_WORK')}
+            whatsappConfig={whatsappBirthdayConfig}
+            staffMaster={assigneeDirectory}
           />
         );
 
@@ -4362,6 +4457,8 @@ export default function App() {
             customCategories={customCategories}
             onAddCustomCategory={handleAddCustomCategory}
             onQuickAdd={() => handleQuickAdd('HOME_WORKS')}
+            whatsappConfig={whatsappBirthdayConfig}
+            staffMaster={assigneeDirectory}
           />
         );
 
@@ -4377,6 +4474,7 @@ export default function App() {
             onConvertReminderToFollowUp={handleConvertReminderToFollowUp}
             onOpenReminders={() => handleNavigateToView('REMINDERS')}
             whatsappConfig={whatsappBirthdayConfig}
+            staffMaster={assigneeDirectory}
             onUpdateCategory={handleUpdateCategory}
             customCategories={customCategories}
             onAddCustomCategory={handleAddCustomCategory}
@@ -4544,6 +4642,12 @@ export default function App() {
         onAddCustomCategory={handleAddCustomCategory}
         personalSubTabs={personalSubTabs}
         defaultPersonalSubTabId={formPersonalSubTabPreset}
+        staffMaster={assigneeDirectory}
+        whatsappConfig={whatsappBirthdayConfig}
+        onAddStaff={handleAddAssigneeContact}
+        onUpdateStaff={handleUpdateAssigneeContact}
+        onRemoveStaff={handleRemoveAssigneeContact}
+        onSaveWhatsAppConfig={handleSaveWhatsAppConfig}
       />
 
       {/* Task Detail View Modal */}
@@ -4563,6 +4667,8 @@ export default function App() {
         onAddFollowUpLog={handleAddFollowUpLog}
         onAddAttachment={handleAddAttachment}
         onDeleteAttachment={handleDeleteAttachment}
+        staffMaster={assigneeDirectory}
+        whatsappConfig={whatsappBirthdayConfig}
       />
 
       {/* Notification Drawer */}
@@ -4583,7 +4689,10 @@ export default function App() {
         meetings={meetings}
         assigneeDirectory={assigneeDirectory}
         onAddAssigneeContact={handleAddAssigneeContact}
+        onUpdateAssigneeContact={handleUpdateAssigneeContact}
         onRemoveAssigneeContact={handleRemoveAssigneeContact}
+        whatsappConfig={whatsappBirthdayConfig}
+        onSaveWhatsAppConfig={handleSaveWhatsAppConfig}
         momTemplate={momTemplate}
         onSaveMomTemplate={handleSaveMomTemplate}
         onImportData={handleImportTasks}

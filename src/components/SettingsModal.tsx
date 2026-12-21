@@ -13,7 +13,15 @@ import {
   Mail,
   UserPlus
 } from 'lucide-react';
-import { Task, MeetingNote, MomTemplateConfig, MomLayoutPreset, AssigneeContact } from '../types';
+import {
+  Task,
+  MeetingNote,
+  MomTemplateConfig,
+  MomLayoutPreset,
+  AssigneeContact,
+  WhatsAppBirthdayConfig
+} from '../types';
+import { StaffMasterManager } from './StaffMasterManager';
 import {
   DEFAULT_MOM_TEMPLATE,
   SAMPLE_MOM_FORMAT_HTML,
@@ -27,8 +35,11 @@ interface SettingsModalProps {
   tasks: Task[];
   meetings?: MeetingNote[];
   assigneeDirectory?: AssigneeContact[];
+  whatsappConfig?: WhatsAppBirthdayConfig;
   onAddAssigneeContact?: (contact: Omit<AssigneeContact, 'id'>) => Promise<AssigneeContact> | AssigneeContact;
+  onUpdateAssigneeContact?: (contact: AssigneeContact) => Promise<void> | void;
   onRemoveAssigneeContact?: (contactId: string) => Promise<void> | void;
+  onSaveWhatsAppConfig?: (next: WhatsAppBirthdayConfig) => Promise<void> | void;
   momTemplate: MomTemplateConfig;
   onSaveMomTemplate: (config: MomTemplateConfig, options?: { silent?: boolean }) => Promise<void> | void;
   onImportData: (tasks: Task[]) => void;
@@ -52,8 +63,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   tasks,
   meetings = [],
   assigneeDirectory = [],
+  whatsappConfig,
   onAddAssigneeContact,
+  onUpdateAssigneeContact,
   onRemoveAssigneeContact,
+  onSaveWhatsAppConfig,
   momTemplate,
   onSaveMomTemplate,
   onImportData,
@@ -336,81 +350,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               </div>
 
-              {/* Team / Assignee Email Directory (for Google Calendar dropdown in Meeting Notes) */}
+              {/* Staff Master Directory (Faculty/Staff Email, Phone/WhatsApp & Message Templates) */}
               {onAddAssigneeContact && (
-                <div className="p-3.5 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2.5">
-                  <div>
-                    <span className="font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                      <Mail className="w-4 h-4 text-[#6C47FF]" />
-                      Team Email ID Dropdown Directory ({assigneeDirectory.length})
-                    </span>
-                    <span className="text-slate-500 text-[11px]">
-                      Saved email IDs appear automatically in the Meeting Notes Google Calendar assignee dropdown.
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                    <input
-                      type="text"
-                      value={newContactName}
-                      onChange={(e) => setNewContactName(e.target.value)}
-                      placeholder="Person Name"
-                      className="sm:col-span-4 px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
-                    />
-                    <input
-                      type="email"
-                      value={newContactEmail}
-                      onChange={(e) => setNewContactEmail(e.target.value)}
-                      placeholder="colleague@gmail.com"
-                      className="sm:col-span-5 px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
-                    />
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const cleanEmail = newContactEmail.trim().toLowerCase();
-                        if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-                          onShowToast?.('Please enter a valid email address.', 'error');
-                          return;
-                        }
-                        await onAddAssigneeContact({
-                          name: newContactName.trim() || cleanEmail.split('@')[0],
-                          email: cleanEmail
-                        });
-                        setNewContactName('');
-                        setNewContactEmail('');
-                      }}
-                      className="sm:col-span-3 py-2 px-3 bg-[#6C47FF] hover:bg-[#5B38EE] text-white font-semibold rounded-lg inline-flex items-center justify-center gap-1 cursor-pointer"
-                    >
-                      <UserPlus className="w-3.5 h-3.5" />
-                      <span>Add</span>
-                    </button>
-                  </div>
-
-                  {assigneeDirectory.length > 0 && (
-                    <div className="divide-y divide-slate-200/70 dark:divide-slate-700/70 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 max-h-36 overflow-y-auto custom-scrollbar">
-                      {assigneeDirectory.map(contact => (
-                        <div
-                          key={contact.id}
-                          className="px-3 py-2 flex items-center justify-between gap-2 text-[11.5px]"
-                        >
-                          <div className="min-w-0 truncate">
-                            <span className="font-semibold text-slate-800 dark:text-slate-100">{contact.name}</span>
-                            <span className="text-slate-400 font-mono ml-2">{contact.email}</span>
-                          </div>
-                          {onRemoveAssigneeContact && (
-                            <button
-                              type="button"
-                              onClick={() => onRemoveAssigneeContact(contact.id)}
-                              className="p-1 text-slate-400 hover:text-rose-600 rounded cursor-pointer shrink-0"
-                              title="Remove email"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                <div className="p-3.5 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
+                  <StaffMasterManager
+                    staffList={assigneeDirectory}
+                    whatsappConfig={whatsappConfig}
+                    onAddStaff={onAddAssigneeContact}
+                    onUpdateStaff={onUpdateAssigneeContact}
+                    onRemoveStaff={onRemoveAssigneeContact}
+                    onSaveWhatsAppConfig={onSaveWhatsAppConfig}
+                    onShowToast={onShowToast}
+                    compact
+                  />
                 </div>
               )}
 

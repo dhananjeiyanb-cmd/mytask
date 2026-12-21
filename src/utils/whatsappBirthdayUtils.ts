@@ -1,5 +1,7 @@
 import {
+  AssigneeContact,
   ReminderItem,
+  Task,
   WhatsAppBirthdayConfig,
   WhatsAppBirthdayTemplate,
   WhatsAppDeliveryLog
@@ -31,6 +33,12 @@ export const DEFAULT_WHATSAPP_BIRTHDAY_TEMPLATES: WhatsAppBirthdayTemplate[] = [
   }
 ];
 
+export const DEFAULT_TASK_ASSIGN_WHATSAPP_TEMPLATE =
+  'Hello {{name}}, a task has been assigned to you:\n• Task: {{title}}\n• Due: {{dueDate}}\n• Priority: {{priority}}\n• Status: {{status}}{{notesLine}}\nKindly update once completed.\n— {{sender}}';
+
+export const DEFAULT_FOLLOWUP_WHATSAPP_TEMPLATE =
+  'Hello {{name}}, gentle follow-up regarding:\n• Task: {{title}}\n• Follow-up Date: {{followUpDate}}\n• Status: {{status}}{{notesLine}}\nKindly share the latest update.\n— {{sender}}';
+
 export const DEFAULT_WHATSAPP_BIRTHDAY_CONFIG: WhatsAppBirthdayConfig = {
   enabled: true,
   senderWhatsAppNumber: '',
@@ -40,6 +48,8 @@ export const DEFAULT_WHATSAPP_BIRTHDAY_CONFIG: WhatsAppBirthdayConfig = {
   timezone: 'Asia/Kolkata',
   activeTemplateId: DEFAULT_WHATSAPP_BIRTHDAY_TEMPLATES[0].id,
   templates: DEFAULT_WHATSAPP_BIRTHDAY_TEMPLATES,
+  taskReminderTemplate: DEFAULT_TASK_ASSIGN_WHATSAPP_TEMPLATE,
+  followUpReminderTemplate: DEFAULT_FOLLOWUP_WHATSAPP_TEMPLATE,
   deliveryLogs: []
 };
 
@@ -67,6 +77,14 @@ export const normalizeWhatsAppConfig = (
     timezone: typeof raw?.timezone === 'string' && raw.timezone.trim() ? raw.timezone : 'Asia/Kolkata',
     activeTemplateId: activeId,
     templates,
+    taskReminderTemplate:
+      typeof raw?.taskReminderTemplate === 'string' && raw.taskReminderTemplate.trim()
+        ? raw.taskReminderTemplate
+        : DEFAULT_TASK_ASSIGN_WHATSAPP_TEMPLATE,
+    followUpReminderTemplate:
+      typeof raw?.followUpReminderTemplate === 'string' && raw.followUpReminderTemplate.trim()
+        ? raw.followUpReminderTemplate
+        : DEFAULT_FOLLOWUP_WHATSAPP_TEMPLATE,
     deliveryLogs: Array.isArray(raw?.deliveryLogs) ? raw!.deliveryLogs.slice(0, 100) : [],
     updatedAt: raw?.updatedAt
   };
@@ -234,6 +252,140 @@ export const buildWhatsAppShareUrl = (
     return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
   }
   return `https://wa.me/?text=${encodeURIComponent(message)}`;
+};
+
+/**
+ * Matches a task's assignee/contact against the Staff Master directory using
+ * email, normalized phone digits, or case-insensitive name.
+ */
+export const findStaffForTask = (
+  task: Task,
+  staffMaster: AssigneeContact[] = []
+): AssigneeContact | undefined => {
+  if (!Array.isArray(staffMaster) || staffMaster.length === 0) return undefined;
+
+  const emails = [task.assignedEmail, task.contact?.email, task.placement?.contactEmail]
+    .map((e) => (e || '').trim().toLowerCase())
+    .filter(Boolean);
+  if (emails.length > 0) {
+    const byEmail = staffMaster.find(
+      (s) => s.email && emails.includes(s.email.trim().toLowerCase())
+    );
+    if (byEmail) return byEmail;
+  }
+
+  const phones = [task.assignedPhone, task.contact?.phone, task.placement?.contactPhone]
+    .map((p) => normalizeWhatsAppDigits(p))
+    .filter(Boolean);
+  if (phones.length > 0) {
+    const byPhone = staffMaster.find((s) => {
+      const sd = normalizeWhatsAppDigits(s.phone);
+      return sd && phones.includes(sd);
+    });
+    if (byPhone) return byPhone;
+  }
+
+  const names = [task.contact?.personName, task.assignedTo, task.placement?.hrName]
+    .map((n) => (n || '').trim().toLowerCase())
+    .filter(Boolean);
+  if (names.length > 0) {
+    const byName = staffMaster.find(
+      (s) => s.name && names.includes(s.name.trim().toLowerCase())
+    );
+    if (byName) return byName;
+  }
+
+  return undefined;
+};
+
+export interface ResolvedTaskContact {
+  name: string;
+  phone: string;
+  email: string;
+  department: string;
+  designation?: string;
+  matchedStaff?: AssigneeContact;
+}
+
+export const getTaskWhatsAppContact = (
+  task: Task,
+  staffMaster: AssigneeContact[] = []
+): ResolvedTaskContact => {
+  const matchedStaff = findStaffForTask(task, staffMaster);
+  return {
+    name: (
+      task.contact?.personName ||
+      task.assignedTo ||
+      task.placement?.hrName ||
+      matchedStaff?.name ||
+      'Sir/Madam'
+    ).trim(),
+    phone: (
+      task.contact?.phone ||
+      task.assignedPhone ||
+      task.placement?.contactPhone ||
+      matchedStaff?.phone ||
+      ''
+    ).trim(),
+    email: (
+      task.contact?.email ||
+      task.assignedEmail ||
+      task.placement?.contactEmail ||
+      matchedStaff?.email ||
+      ''
+    ).trim(),
+    department: (
+      task.contact?.departmentOrOrg ||
+      matchedStaff?.department ||
+      task.relatedOrganization ||
+      ''
+    ).trim(),
+    designation: matchedStaff?.designation,
+    matchedStaff
+  };
+};
+
+export const renderTaskWhatsAppMessage = (
+  task: Task,
+  staffMaster: AssigneeContact[] = [],
+  config: WhatsAppBirthdayConfig = DEFAULT_WHATSAPP_BIRTHDAY_CONFIG,
+  mode: 'ASSIGN' | 'FOLLOW_UP' = 'FOLLOW_UP'
+): string => {
+  const resolved = getTaskWhatsAppContact(task, staffMaster);
+  const template =
+    mode === 'ASSIGN'
+      ? config.taskReminderTemplate || DEFAULT_TASK_ASSIGN_WHATSAPP_TEMPLATE
+      : config.followUpReminderTemplate || DEFAULT_FOLLOWUP_WHATSAPP_TEMPLATE;
+
+  const rawNote = (task.contact?.notes || task.description || '').trim();
+  const shortNote = rawNote.length > 180 ? `${rawNote.slice(0, 177)}...` : rawNote;
+  const notesLine = shortNote ? `\n• Details: ${shortNote}` : '';
+  const dueDate = task.dueDate || 'Not set';
+  const followUpDate = task.contact?.nextFollowUpDate || task.followUpDate || task.dueDate || 'Today';
+  const sender = (config.senderName || 'Coordinator').trim();
+
+  return template
+    .replace(/\{\{\s*name\s*\}\}/gi, resolved.name || 'Sir/Madam')
+    .replace(/\{\{\s*title\s*\}\}/gi, task.title || 'Task')
+    .replace(/\{\{\s*dueDate\s*\}\}/gi, dueDate)
+    .replace(/\{\{\s*followUpDate\s*\}\}/gi, followUpDate)
+    .replace(/\{\{\s*priority\s*\}\}/gi, task.priority || 'MEDIUM')
+    .replace(/\{\{\s*status\s*\}\}/gi, (task.status || 'PENDING').replace('_', ' '))
+    .replace(/\{\{\s*department\s*\}\}/gi, resolved.department || '')
+    .replace(/\{\{\s*notesLine\s*\}\}/gi, notesLine)
+    .replace(/\{\{\s*notes\s*\}\}/gi, shortNote)
+    .replace(/\{\{\s*sender\s*\}\}/gi, sender)
+    .trim();
+};
+
+export const buildMailtoUrl = (
+  email: string | undefined | null,
+  subject: string,
+  body: string
+): string | null => {
+  const clean = (email || '').trim();
+  if (!clean || !clean.includes('@')) return null;
+  return `mailto:${encodeURIComponent(clean)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 };
 
 // ============================================================================

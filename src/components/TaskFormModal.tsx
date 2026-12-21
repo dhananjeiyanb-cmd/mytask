@@ -22,19 +22,29 @@ import {
   ExternalLink,
   Mic,
   MicOff,
-  Volume2
+  Volume2,
+  Users,
+  MessageCircle
 } from 'lucide-react';
-import { 
-  Task, 
-  MainCategory, 
-  SubCategory, 
-  Priority, 
-  TaskStatus, 
+import {
+  Task,
+  MainCategory,
+  SubCategory,
+  Priority,
+  TaskStatus,
   RecurrencePattern,
   InnovationLevel,
   CustomCategoryItem,
-  PersonalSubTab
+  PersonalSubTab,
+  AssigneeContact,
+  WhatsAppBirthdayConfig
 } from '../types';
+import { StaffMasterModal } from './StaffMasterModal';
+import {
+  DEFAULT_WHATSAPP_BIRTHDAY_CONFIG,
+  buildWhatsAppShareUrl,
+  formatWhatsAppDisplay
+} from '../utils/whatsappBirthdayUtils';
 import {
   getTodayFormatted,
   getTomorrowFormatted,
@@ -64,6 +74,12 @@ interface TaskFormModalProps {
   onAddCustomCategory?: (label: string) => Promise<CustomCategoryItem> | CustomCategoryItem;
   personalSubTabs?: PersonalSubTab[];
   defaultPersonalSubTabId?: string;
+  staffMaster?: AssigneeContact[];
+  whatsappConfig?: WhatsAppBirthdayConfig;
+  onAddStaff?: (contact: Omit<AssigneeContact, 'id'>) => Promise<AssigneeContact> | AssigneeContact;
+  onUpdateStaff?: (contact: AssigneeContact) => Promise<void> | void;
+  onRemoveStaff?: (contactId: string) => Promise<void> | void;
+  onSaveWhatsAppConfig?: (next: WhatsAppBirthdayConfig) => Promise<void> | void;
 }
 
 const DEFAULT_CUSTOM_SUBCATEGORIES: SubCategory[] = [
@@ -88,7 +104,13 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
   customCategories = [],
   onAddCustomCategory,
   personalSubTabs = [],
-  defaultPersonalSubTabId
+  defaultPersonalSubTabId,
+  staffMaster = [],
+  whatsappConfig = DEFAULT_WHATSAPP_BIRTHDAY_CONFIG,
+  onAddStaff,
+  onUpdateStaff,
+  onRemoveStaff,
+  onSaveWhatsAppConfig
 }) => {
   const currentTask = editingTask || existingTask || null;
   const currentPreset = categoryPreset || presetCategory;
@@ -145,6 +167,9 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
   const [priority, setPriority] = useState<Priority>('MEDIUM');
   const [status, setStatus] = useState<TaskStatus>('PENDING');
   const [assignedTo, setAssignedTo] = useState('');
+  const [assignedEmail, setAssignedEmail] = useState('');
+  const [assignedPhone, setAssignedPhone] = useState('');
+  const [isStaffModalOpen, setIsStaffModalOpen] = useState(false);
   const [createdDate, setCreatedDate] = useState(today);
   const [startDate, setStartDate] = useState(today);
   const [dueDate, setDueDate] = useState(today);
@@ -409,6 +434,8 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
       setPriority(currentTask.priority);
       setStatus(currentTask.status);
       setAssignedTo(currentTask.assignedTo || '');
+      setAssignedEmail(currentTask.assignedEmail || currentTask.contact?.email || '');
+      setAssignedPhone(currentTask.assignedPhone || currentTask.contact?.phone || '');
       setCreatedDate(currentTask.createdDate || today);
       setStartDate(currentTask.startDate || today);
       setDueDate(currentTask.dueDate || today);
@@ -470,6 +497,8 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
       setPriority(initialCat === 'TOP_PRIORITY' ? 'CRITICAL' : 'MEDIUM');
       setStatus('NEW');
       setAssignedTo('');
+      setAssignedEmail('');
+      setAssignedPhone('');
       setCreatedDate(today);
       setStartDate('');
       setDueDate(defaultDueDate || '');
@@ -594,6 +623,8 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
       priority,
       status,
       assignedTo: assignedTo.trim() || undefined,
+      assignedEmail: assignedEmail.trim() || contactEmail.trim() || undefined,
+      assignedPhone: assignedPhone.trim() || contactPhone.trim() || undefined,
       createdDate,
       startDate,
       dueDate,
@@ -1143,9 +1174,49 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                Assigned To
-              </label>
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                  Assigned To
+                </label>
+                {onAddStaff && (
+                  <button
+                    type="button"
+                    onClick={() => setIsStaffModalOpen(true)}
+                    className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#6C47FF] dark:text-indigo-400 hover:underline cursor-pointer"
+                  >
+                    <Users className="w-2.5 h-2.5" />
+                    Staff Master
+                  </button>
+                )}
+              </div>
+              {staffMaster.length > 0 && (
+                <select
+                  value=""
+                  onChange={(e) => {
+                    const picked = staffMaster.find((s) => s.id === e.target.value);
+                    if (!picked) return;
+                    setAssignedTo(picked.name);
+                    setAssignedEmail(picked.email || '');
+                    setAssignedPhone(picked.phone || '');
+                    if (!personName) setPersonName(picked.name);
+                    if (!departmentOrOrg && picked.department) setDepartmentOrOrg(picked.department);
+                    if (!contactEmail && picked.email) setContactEmail(picked.email);
+                    if (!contactPhone && picked.phone) {
+                      setContactPhone(picked.phone);
+                      setContactType('WhatsApp');
+                    }
+                  }}
+                  aria-label="Pick assignee from Staff Master"
+                  className="w-full mb-1 px-2 py-1 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-lg text-[11px] text-indigo-800 dark:text-indigo-200 cursor-pointer"
+                >
+                  <option value="">Select from Staff Master...</option>
+                  {staffMaster.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}{s.department ? ` (${s.department})` : ''}{s.phone ? ' · WA' : ''}
+                    </option>
+                  ))}
+                </select>
+              )}
               <input
                 type="text"
                 value={assignedTo}
@@ -1153,6 +1224,26 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                 placeholder="Person / Role"
                 className="w-full px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs"
               />
+              {(assignedPhone || assignedEmail) && (
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+                  {assignedPhone && (
+                    <a
+                      href={buildWhatsAppShareUrl(
+                        assignedPhone,
+                        `Hello ${assignedTo || 'Sir/Madam'}, a task has been assigned to you:\n• Task: ${title || 'New Task'}\n• Due: ${dueDate || 'TBD'}\n• Priority: ${priority}\n— ${whatsappConfig.senderName || 'Coordinator'}`,
+                        whatsappConfig.defaultCountryCode
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold hover:underline"
+                    >
+                      <MessageCircle className="w-2.5 h-2.5" />
+                      {formatWhatsAppDisplay(assignedPhone, whatsappConfig.defaultCountryCode)}
+                    </a>
+                  )}
+                  {assignedEmail && <span className="truncate max-w-[130px] font-mono">{assignedEmail}</span>}
+                </div>
+              )}
             </div>
 
             <div>
@@ -1204,7 +1295,47 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
             </div>
 
             {followUpRequired && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 pt-2">
+              <div className="space-y-2.5 pt-2">
+                {staffMaster.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        const picked = staffMaster.find((s) => s.id === e.target.value);
+                        if (!picked) return;
+                        setPersonName(picked.name);
+                        if (picked.department) setDepartmentOrOrg(picked.department);
+                        setContactEmail(picked.email || '');
+                        setContactPhone(picked.phone || '');
+                        if (picked.phone) setContactType('WhatsApp');
+                        if (!assignedTo) setAssignedTo(picked.name);
+                        if (!assignedEmail && picked.email) setAssignedEmail(picked.email);
+                        if (!assignedPhone && picked.phone) setAssignedPhone(picked.phone);
+                      }}
+                      className="flex-1 min-w-[220px] px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-purple-300 dark:border-purple-700 rounded-lg text-xs font-medium text-purple-900 dark:text-purple-200 cursor-pointer"
+                    >
+                      <option value="">Auto-fill faculty/staff from Staff Master...</option>
+                      {staffMaster.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                          {s.department ? ` · ${s.department}` : ''}
+                          {s.phone ? ` · ${formatWhatsAppDisplay(s.phone, whatsappConfig.defaultCountryCode)}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    {onAddStaff && (
+                      <button
+                        type="button"
+                        onClick={() => setIsStaffModalOpen(true)}
+                        className="px-2.5 py-1.5 rounded-lg border border-purple-300 dark:border-purple-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-purple-700 dark:text-purple-300 hover:bg-purple-50 cursor-pointer inline-flex items-center gap-1"
+                      >
+                        <Users className="w-3 h-3" />
+                        Manage Staff
+                      </button>
+                    )}
+                  </div>
+                )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-[11px] font-semibold text-purple-900 dark:text-purple-300 mb-1">
                     Contact Person Name
@@ -1298,6 +1429,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                     className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-purple-200 dark:border-purple-800 rounded-lg text-xs"
                   />
                 </div>
+              </div>
               </div>
             )}
           </div>
@@ -1799,6 +1931,18 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
         </div>
 
       </div>
+      {onAddStaff && (
+        <StaffMasterModal
+          isOpen={isStaffModalOpen}
+          onClose={() => setIsStaffModalOpen(false)}
+          staffList={staffMaster}
+          whatsappConfig={whatsappConfig}
+          onAddStaff={onAddStaff}
+          onUpdateStaff={onUpdateStaff}
+          onRemoveStaff={onRemoveStaff}
+          onSaveWhatsAppConfig={onSaveWhatsAppConfig}
+        />
+      )}
     </div>
   );
 };

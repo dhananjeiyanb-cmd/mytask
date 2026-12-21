@@ -547,9 +547,31 @@ const buildAppPrefsPayload = (
 
   const safeAssignees = Array.isArray(prefs.assigneeDirectory)
     ? prefs.assigneeDirectory
-        .filter((c) => c && typeof c === 'object' && typeof c.email === 'string')
+        .filter(
+          (c) =>
+            c &&
+            typeof c === 'object' &&
+            ((typeof c.email === 'string' && c.email.trim().length > 0) ||
+              (typeof c.phone === 'string' && c.phone.trim().length > 0) ||
+              (typeof c.name === 'string' && c.name.trim().length > 0))
+        )
         .slice(0, 500)
-        .map((c) => stripUndefinedDeep(c))
+        .map((c) =>
+          stripUndefinedDeep({
+            id: sanitizeId(c.id || `asgn_${Date.now()}`, 'ASGN'),
+            name: clampStr(c.name, 120).trim() || clampStr(c.email, 120).split('@')[0] || 'Staff',
+            email: typeof c.email === 'string' ? clampStr(c.email, 160).trim() : '',
+            ...(typeof c.phone === 'string' && c.phone.trim() ? { phone: clampStr(c.phone, 40).trim() } : {}),
+            ...(typeof c.department === 'string' && c.department.trim()
+              ? { department: clampStr(c.department, 100).trim() }
+              : {}),
+            ...(typeof c.designation === 'string' && c.designation.trim()
+              ? { designation: clampStr(c.designation, 100).trim() }
+              : {}),
+            ...(typeof c.whatsappEnabled === 'boolean' ? { whatsappEnabled: c.whatsappEnabled } : {}),
+            ...(typeof c.notes === 'string' && c.notes.trim() ? { notes: clampStr(c.notes, 300).trim() } : {})
+          })
+        )
     : [];
 
   const safeCustomCategories = Array.isArray(prefs.customCategories)
@@ -628,6 +650,12 @@ const buildAppPrefsPayload = (
       timezone: clampStr(wc.timezone, 64, 'Asia/Kolkata'),
       activeTemplateId: clampStr(wc.activeTemplateId, 128),
       templates: safeTemplates,
+      ...(typeof wc.taskReminderTemplate === 'string' && wc.taskReminderTemplate.trim()
+        ? { taskReminderTemplate: clampStr(wc.taskReminderTemplate, 1500) }
+        : {}),
+      ...(typeof wc.followUpReminderTemplate === 'string' && wc.followUpReminderTemplate.trim()
+        ? { followUpReminderTemplate: clampStr(wc.followUpReminderTemplate, 1500) }
+        : {}),
       deliveryLogs: safeLogs,
       updatedAt: new Date().toISOString()
     };

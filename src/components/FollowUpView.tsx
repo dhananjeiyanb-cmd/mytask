@@ -11,13 +11,29 @@ import {
   RotateCcw,
   AlertCircle,
   Briefcase,
-  Building2
+  Building2,
+  MessageCircle
 } from 'lucide-react';
-import { Task, TaskStatus } from '../types';
+import { AssigneeContact, Task, TaskStatus, WhatsAppBirthdayConfig } from '../types';
 import { getTodayFormatted, getTomorrowFormatted, getPriorityBadgeStyle } from '../utils/taskUtils';
+import {
+  DEFAULT_WHATSAPP_BIRTHDAY_CONFIG,
+  buildMailtoUrl,
+  buildWhatsAppShareUrl,
+  formatWhatsAppDisplay,
+  getTaskWhatsAppContact,
+  renderTaskWhatsAppMessage
+} from '../utils/whatsappBirthdayUtils';
+import { StaffMasterModal } from './StaffMasterModal';
 
 interface FollowUpViewProps {
   tasks?: Task[];
+  staffMaster?: AssigneeContact[];
+  whatsappConfig?: WhatsAppBirthdayConfig;
+  onAddStaff?: (contact: Omit<AssigneeContact, 'id'>) => Promise<AssigneeContact> | AssigneeContact;
+  onUpdateStaff?: (contact: AssigneeContact) => Promise<void> | void;
+  onRemoveStaff?: (contactId: string) => Promise<void> | void;
+  onSaveWhatsAppConfig?: (next: WhatsAppBirthdayConfig) => Promise<void> | void;
   onSelectTask: (task: Task) => void;
   onUpdateStatus: (taskId: string, newStatus: TaskStatus) => void;
   onQuickAdd: (categoryPreset?: string) => void;
@@ -26,11 +42,18 @@ interface FollowUpViewProps {
 
 export const FollowUpView: React.FC<FollowUpViewProps> = ({
   tasks = [],
+  staffMaster = [],
+  whatsappConfig = DEFAULT_WHATSAPP_BIRTHDAY_CONFIG,
+  onAddStaff,
+  onUpdateStaff,
+  onRemoveStaff,
+  onSaveWhatsAppConfig,
   onSelectTask,
   onUpdateStatus,
   onQuickAdd,
   onAddFollowUpLog
 }) => {
+  const [isStaffModalOpen, setIsStaffModalOpen] = useState(false);
   const today = getTodayFormatted();
   const tomorrow = getTomorrowFormatted();
 
@@ -86,13 +109,25 @@ export const FollowUpView: React.FC<FollowUpViewProps> = ({
           </p>
         </div>
 
-        <button
-          onClick={() => onQuickAdd('FOLLOW_UPS')}
-          className="py-2.5 px-4 bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs sm:text-sm rounded-xl flex items-center gap-2 shadow-md cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add Follow-up</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onAddStaff && (
+            <button
+              type="button"
+              onClick={() => setIsStaffModalOpen(true)}
+              className="py-2.5 px-3.5 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs sm:text-sm rounded-xl flex items-center gap-2 cursor-pointer"
+            >
+              <Users className="w-4 h-4 text-[#6C47FF]" />
+              <span>Staff Master ({staffMaster.length})</span>
+            </button>
+          )}
+          <button
+            onClick={() => onQuickAdd('FOLLOW_UPS')}
+            className="py-2.5 px-4 bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs sm:text-sm rounded-xl flex items-center gap-2 shadow-md cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Follow-up</span>
+          </button>
+        </div>
       </div>
 
       {/* Summary Pills Grid (Section 9) */}
@@ -201,6 +236,23 @@ export const FollowUpView: React.FC<FollowUpViewProps> = ({
                 const c = task.contact;
                 const p = task.placement;
                 const isExpanded = activeRescheduleId === task.id;
+                const resolved = getTaskWhatsAppContact(task, staffMaster);
+                const waMessage = renderTaskWhatsAppMessage(
+                  task,
+                  staffMaster,
+                  whatsappConfig,
+                  'FOLLOW_UP'
+                );
+                const waHref = buildWhatsAppShareUrl(
+                  resolved.phone,
+                  waMessage,
+                  whatsappConfig.defaultCountryCode
+                );
+                const mailHref = buildMailtoUrl(
+                  resolved.email,
+                  `Follow-up: ${task.title}`,
+                  waMessage
+                );
 
                 return (
                   <React.Fragment key={task.id}>
@@ -208,12 +260,22 @@ export const FollowUpView: React.FC<FollowUpViewProps> = ({
                       <td className="py-3 px-3">
                         <div className="font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
                           {p && <Briefcase className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
-                          <span>{c?.personName || p?.hrName || 'N/A'}</span>
+                          <span>{c?.personName || p?.hrName || task.assignedTo || 'N/A'}</span>
                         </div>
                         <div className="text-[10px] text-slate-500">
-                          {p?.companyName || c?.departmentOrOrg} • {p?.placementType || c?.contactType}
+                          {p?.companyName || resolved.department || 'General'} • {p?.placementType || c?.contactType || 'Staff'}
                           {p?.ctcPackage && <span className="ml-1 text-emerald-600 font-bold">({p.ctcPackage})</span>}
                         </div>
+                        {(resolved.phone || resolved.email) && (
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-mono text-slate-500">
+                            {resolved.phone && (
+                              <span className="text-emerald-700 dark:text-emerald-400">
+                                {formatWhatsAppDisplay(resolved.phone, whatsappConfig.defaultCountryCode)}
+                              </span>
+                            )}
+                            {resolved.email && <span className="truncate max-w-[150px]">{resolved.email}</span>}
+                          </div>
+                        )}
                       </td>
 
                       <td 
@@ -252,7 +314,26 @@ export const FollowUpView: React.FC<FollowUpViewProps> = ({
                       </td>
 
                       <td className="py-3 px-3 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <a
+                            href={waHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={resolved.phone ? `Send WhatsApp reminder to ${resolved.name}` : 'Open WhatsApp with message ready'}
+                            className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-bold text-[11px] rounded-lg transition-colors"
+                          >
+                            <MessageCircle className="w-3 h-3" />
+                            <span>WhatsApp</span>
+                          </a>
+                          {mailHref && (
+                            <a
+                              href={mailHref}
+                              title={`Email ${resolved.email}`}
+                              className="inline-flex items-center p-1.5 bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-[#6C47FF] rounded-lg transition-colors"
+                            >
+                              <Mail className="w-3.5 h-3.5" />
+                            </a>
+                          )}
                           <button
                             onClick={() => {
                               setActiveRescheduleId(isExpanded ? null : task.id);
@@ -325,6 +406,19 @@ export const FollowUpView: React.FC<FollowUpViewProps> = ({
           </table>
         </div>
       </section>
+
+      {onAddStaff && (
+        <StaffMasterModal
+          isOpen={isStaffModalOpen}
+          onClose={() => setIsStaffModalOpen(false)}
+          staffList={staffMaster}
+          whatsappConfig={whatsappConfig}
+          onAddStaff={onAddStaff}
+          onUpdateStaff={onUpdateStaff}
+          onRemoveStaff={onRemoveStaff}
+          onSaveWhatsAppConfig={onSaveWhatsAppConfig}
+        />
+      )}
 
     </div>
   );
