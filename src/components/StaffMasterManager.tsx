@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Users,
   UserPlus,
@@ -52,6 +52,8 @@ export const StaffMasterManager: React.FC<StaffMasterManagerProps> = ({
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   const [showTemplates, setShowTemplates] = useState(false);
   const [assignTpl, setAssignTpl] = useState(
@@ -91,6 +93,10 @@ export const StaffMasterManager: React.FC<StaffMasterManagerProps> = ({
     setDesignation(staff.designation || '');
     setEmail(staff.email || '');
     setPhone(staff.phone || '');
+    requestAnimationFrame(() => {
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      nameInputRef.current?.focus();
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -256,12 +262,19 @@ export const StaffMasterManager: React.FC<StaffMasterManagerProps> = ({
 
       {/* Add / Edit Staff Form */}
       <form
+        ref={formRef}
         onSubmit={(e) => void handleSubmit(e)}
-        className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60 space-y-2.5"
+        className={`p-3.5 rounded-xl border space-y-2.5 transition-all ${
+          editingId
+            ? 'border-[#6C47FF] ring-2 ring-[#6C47FF]/25 bg-indigo-50/50 dark:bg-indigo-950/30'
+            : 'border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60'
+        }`}
       >
         <div className="flex items-center justify-between">
-          <span className="text-[11px] font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300">
-            {editingId ? 'Edit Staff Member' : 'Add Faculty / Staff'}
+          <span className={`text-[11px] font-bold uppercase tracking-wide ${
+            editingId ? 'text-[#6C47FF] dark:text-indigo-300' : 'text-slate-600 dark:text-slate-300'
+          }`}>
+            {editingId ? 'Editing Staff Member — Update Details & Save' : 'Add Faculty / Staff'}
           </span>
           {editingId && (
             <button
@@ -277,6 +290,7 @@ export const StaffMasterManager: React.FC<StaffMasterManagerProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
           <input
+            ref={nameInputRef}
             type="text"
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -410,10 +424,11 @@ export const StaffMasterManager: React.FC<StaffMasterManagerProps> = ({
                     <button
                       type="button"
                       onClick={() => handleEdit(staff)}
-                      title="Edit staff"
-                      className="p-1.5 text-slate-400 hover:text-[#6C47FF] hover:bg-indigo-50 dark:hover:bg-indigo-950/40 rounded-lg cursor-pointer"
+                      title="Edit staff details"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 text-[#6C47FF] dark:text-indigo-300 text-[10.5px] font-semibold hover:bg-indigo-100 dark:hover:bg-indigo-950/70 cursor-pointer transition-colors"
                     >
-                      <Edit3 className="w-3.5 h-3.5" />
+                      <Edit3 className="w-3 h-3" />
+                      <span>Edit</span>
                     </button>
                   )}
                   {onRemoveStaff && (

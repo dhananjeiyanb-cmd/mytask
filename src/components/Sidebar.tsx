@@ -11,7 +11,8 @@ import {
   X,
   Droplets,
   PanelLeftClose,
-  PanelLeftOpen
+  PanelLeftOpen,
+  Users
 } from 'lucide-react';
 import { ViewMode, MainCategory, Task } from '../types';
 import { ActiveTimerState } from './DailyWorkingView';
@@ -27,8 +28,10 @@ interface SidebarProps {
   meetingsCount?: number;
   remindersCount?: number;
   habitsCount?: number;
+  staffCount?: number;
   activeTimer?: ActiveTimerState | null;
   onQuickAdd?: (categoryPreset?: string) => void;
+  onOpenStaffMaster?: () => void;
   onOpenGoogleCalendar?: () => void;
   onOpenGoogleTasks?: () => void;
   isOpen?: boolean;
@@ -44,8 +47,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   meetingsCount = 0,
   remindersCount = 0,
   habitsCount = 0,
+  staffCount = 0,
   activeTimer,
   onQuickAdd = () => {},
+  onOpenStaffMaster,
   isOpen = false,
   onCloseMobile,
   onClose
@@ -196,6 +201,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </button>
               );
             })}
+            {onOpenStaffMaster && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenStaffMaster();
+                  handleCloseSidebar();
+                }}
+                title={isCollapsed ? 'Staff Master' : undefined}
+                className={`w-full flex items-center ${
+                  isCollapsed ? 'lg:justify-center justify-between px-3 lg:px-2' : 'justify-between px-3'
+                } py-2 rounded-xl text-[13.5px] transition-colors cursor-pointer whitespace-nowrap text-[#3C4257] dark:text-slate-300 hover:bg-white/80 dark:hover:bg-slate-800/60 font-medium`}
+              >
+                <span className="flex items-center gap-3 min-w-0">
+                  <Users className="w-4 h-4 shrink-0 text-slate-400 dark:text-slate-500" />
+                  <span className={`truncate ${isCollapsed ? 'lg:hidden' : ''}`}>Staff Master</span>
+                </span>
+                {!isCollapsed && staffCount > 0 && (
+                  <span className="text-[11px] font-semibold text-slate-400 dark:text-slate-500 tabular-nums">
+                    {staffCount}
+                  </span>
+                )}
+              </button>
+            )}
           </div>
 
           {/* Work Group */}

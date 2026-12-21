@@ -154,6 +154,7 @@ import { TaskFormModal } from './components/TaskFormModal';
 import { TaskDetailModal } from './components/TaskDetailModal';
 import { NotificationDrawer } from './components/NotificationDrawer';
 import { SettingsModal } from './components/SettingsModal';
+import { StaffMasterModal } from './components/StaffMasterModal';
 import { GoogleCalendarModal } from './components/GoogleCalendarModal';
 import { GoogleTasksModal } from './components/GoogleTasksModal';
 import { AwsMysqlModal } from './components/AwsMysqlModal';
@@ -1225,6 +1226,7 @@ export default function App() {
 
   const [isNotificationOpen, setIsNotificationOpen] = useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const [isStaffMasterOpen, setIsStaffMasterOpen] = useState<boolean>(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<'GENERAL' | 'MOM_TEMPLATE'>('GENERAL');
   const [isMysqlModalOpen, setIsMysqlModalOpen] = useState<boolean>(false);
   const [isGoogleCalendarOpen, setIsGoogleCalendarOpen] = useState<boolean>(false);
@@ -4530,8 +4532,10 @@ export default function App() {
         meetingsCount={meetings.length}
         remindersCount={reminders.filter(r => !r.isCompleted).length}
         habitsCount={habits.filter(h => h.status === 'ACTIVE').length}
+        staffCount={assigneeDirectory.length}
         activeTimer={activeTimer}
         onQuickAdd={handleQuickAdd}
+        onOpenStaffMaster={() => setIsStaffMasterOpen(true)}
         onOpenGoogleCalendar={() => setIsGoogleCalendarOpen(true)}
         onOpenGoogleTasks={() => setIsGoogleTasksOpen(true)}
         isOpen={isSidebarOpen}
@@ -4778,6 +4782,19 @@ export default function App() {
         onClose={() => setIsGoogleTasksOpen(false)}
         tasks={tasks}
         onImportTask={handleSaveTask}
+      />
+
+      {/* Global Staff Master Directory Modal (opened from Sidebar) */}
+      <StaffMasterModal
+        isOpen={isStaffMasterOpen}
+        onClose={() => setIsStaffMasterOpen(false)}
+        staffList={assigneeDirectory}
+        whatsappConfig={whatsappBirthdayConfig}
+        onAddStaff={handleAddAssigneeContact}
+        onUpdateStaff={handleUpdateAssigneeContact}
+        onRemoveStaff={handleRemoveAssigneeContact}
+        onSaveWhatsAppConfig={handleSaveWhatsAppConfig}
+        onShowToast={showToast}
       />
 
       {/* Level 1 Smart In-App Reminder Popup (Water, Habits, Daily Routine) */}
