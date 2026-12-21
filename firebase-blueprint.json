@@ -729,6 +729,69 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "water", "notifications", "snoozedReminders", "notificationLogs", "createdAt", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Personal financial / UPI transaction owned by an authenticated user with integer-paise monetary accuracy.",
+      "type": "object",
+      "properties": {
+        "transactionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 8, "maxLength": 32 },
+        "time": { "type": "string", "maxLength": 16 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "merchant": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "amountPaise": { "type": "integer", "description": "Positive monetary amount in integer paise (INR * 100)." },
+        "currency": { "type": "string", "enum": ["INR"] },
+        "transactionType": { "type": "string", "enum": ["DEBIT", "CREDIT"] },
+        "paymentMode": { "type": "string", "enum": ["UPI", "CARD", "NET_BANKING", "CASH", "BANK_TRANSFER", "OTHER"] },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "subcategoryId": { "type": "string", "maxLength": 100 },
+        "upiReference": { "type": "string", "maxLength": 128 },
+        "accountId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["COMPLETED", "FAILED", "PENDING"] },
+        "source": { "type": "string", "enum": ["MANUAL", "GPAY_PDF", "BANK_PDF", "CSV", "XLSX", "BANK_SYNC"] },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "isExcluded": { "type": "boolean" },
+        "isRefund": { "type": "boolean" },
+        "isSelfTransfer": { "type": "boolean" },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "updatedAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "transactionId",
+        "date",
+        "description",
+        "merchant",
+        "amountPaise",
+        "currency",
+        "transactionType",
+        "paymentMode",
+        "categoryId",
+        "subcategoryId",
+        "status",
+        "source",
+        "isExcluded",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FinanceMeta": {
+      "title": "FinanceMeta",
+      "description": "Per-user custom transaction categories, learned merchant categorization rules, self-transfer keywords, and statement import history.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customCategories": { "type": "array", "description": "Bounded list of custom finance categories (max 100)." },
+        "merchantRules": { "type": "array", "description": "Bounded list of user-corrected merchant categorization rules (max 500)." },
+        "importHistory": { "type": "array", "description": "Bounded list of statement import logs (max 100)." },
+        "selfAccountKeywords": { "type": "array", "description": "Bounded list of user's own account/UPI keywords for self-transfer detection (max 30)." },
+        "updatedAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "customCategories", "merchantRules", "importHistory", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -775,6 +838,14 @@
     "/habitSettings/{userId}": {
       "schema": { "$ref": "#/entities/HabitSettings" },
       "description": "Owner-isolated water target, smart notification preferences, snooze queue, and notification logs keyed by UID."
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Owner-isolated personal UPI/GPay and bank transactions stored strictly under each authenticated user."
+    },
+    "/users/{userId}/financeMeta/{docId}": {
+      "schema": { "$ref": "#/entities/FinanceMeta" },
+      "description": "Owner-isolated custom categories, learned merchant categorization rules, and statement import history."
     }
   }
 }

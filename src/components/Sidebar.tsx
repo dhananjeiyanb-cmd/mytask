@@ -12,7 +12,8 @@ import {
   Droplets,
   PanelLeftClose,
   PanelLeftOpen,
-  Users
+  Users,
+  Wallet
 } from 'lucide-react';
 import { ViewMode, MainCategory, Task } from '../types';
 import { ActiveTimerState } from './DailyWorkingView';
@@ -87,6 +88,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'MEETING_NOTES', label: 'Meeting Notes', icon: FileText, count: meetingsCount || undefined },
     { id: 'REMINDERS', label: 'Reminders', icon: BellRing, count: remindersCount || undefined },
     { id: 'CALENDAR', label: 'Upcoming', icon: Calendar },
+    { id: 'BALANCE', label: 'Balance', icon: Wallet },
     { id: 'REPORTS', label: 'Reports', icon: BarChart3 },
   ];
 

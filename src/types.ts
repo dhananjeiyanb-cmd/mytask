@@ -395,7 +395,8 @@ export type ViewMode =
   | 'PERSONAL_WORK'
   | 'HOME_WORKS'
   | 'CALENDAR'
-  | 'REPORTS';
+  | 'REPORTS'
+  | 'BALANCE';
 
 // ============================================================================
 // Habit Tracker, Water Reminder, Daily Routine & Smart Notification Types

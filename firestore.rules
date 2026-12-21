@@ -451,6 +451,69 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidTransaction(data, txId) {
+      return data.keys().hasAll([
+          'transactionId', 'date', 'description', 'merchant', 'amountPaise',
+          'currency', 'transactionType', 'paymentMode', 'categoryId',
+          'subcategoryId', 'status', 'source', 'isExcluded', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'transactionId', 'date', 'time', 'description', 'merchant', 'amountPaise',
+          'currency', 'transactionType', 'paymentMode', 'categoryId', 'subcategoryId',
+          'upiReference', 'accountId', 'status', 'source', 'notes', 'isExcluded',
+          'isRefund', 'isSelfTransfer', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.transactionId) &&
+        data.transactionId == txId &&
+        data.date is string && data.date.size() >= 8 && data.date.size() <= 32 &&
+        isOptionalString(data, 'time', 16) &&
+        data.description is string && data.description.size() <= 1000 &&
+        data.merchant is string && data.merchant.size() >= 1 && data.merchant.size() <= 200 &&
+        data.amountPaise is int &&
+        data.amountPaise > 0 &&
+        data.amountPaise <= 100000000000 &&
+        data.currency == 'INR' &&
+        data.transactionType in ['DEBIT', 'CREDIT'] &&
+        data.paymentMode in ['UPI', 'CARD', 'NET_BANKING', 'CASH', 'BANK_TRANSFER', 'OTHER'] &&
+        data.categoryId is string && data.categoryId.size() >= 1 && data.categoryId.size() <= 80 &&
+        data.subcategoryId is string && data.subcategoryId.size() <= 100 &&
+        isOptionalString(data, 'upiReference', 128) &&
+        isOptionalString(data, 'accountId', 128) &&
+        data.status in ['COMPLETED', 'FAILED', 'PENDING'] &&
+        data.source in ['MANUAL', 'GPAY_PDF', 'BANK_PDF', 'CSV', 'XLSX', 'BANK_SYNC'] &&
+        isOptionalString(data, 'notes', 2000) &&
+        data.isExcluded is bool &&
+        isOptionalBool(data, 'isRefund') &&
+        isOptionalBool(data, 'isSelfTransfer') &&
+        isOptionalString(data, 'createdAtIso', 64) &&
+        isOptionalString(data, 'updatedAtIso', 64) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFinanceMeta(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'customCategories', 'merchantRules', 'importHistory', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'customCategories', 'merchantRules', 'importHistory',
+          'selfAccountKeywords', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.customCategories is list && data.customCategories.size() <= 100 &&
+        (data.customCategories.size() == 0 || data.customCategories[0] is map) &&
+        data.merchantRules is list && data.merchantRules.size() <= 500 &&
+        (data.merchantRules.size() == 0 || data.merchantRules[0] is map) &&
+        data.importHistory is list && data.importHistory.size() <= 100 &&
+        (data.importHistory.size() == 0 || data.importHistory[0] is map) &&
+        isOptionalStringList(data, 'selfAccountKeywords', 30) &&
+        isOptionalString(data, 'updatedAtIso', 64) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Collection Rules
     // =========================================================================
@@ -472,6 +535,71 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt']);
       allow delete: if isValidId(userId) && isOwner(userId);
+
+      // 1a. Personal Financial & UPI Transactions (Strict Owner-Only Isolation)
+      match /transactions/{transactionId} {
+        allow get: if isValidId(userId) && isValidId(transactionId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId) &&
+          isValidId(transactionId) &&
+          isOwner(userId) &&
+          isValidTransaction(incoming(), transactionId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) &&
+          isValidId(transactionId) &&
+          isOwner(userId) &&
+          isValidTransaction(incoming(), transactionId) &&
+          incoming().transactionId == existing().transactionId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            // Action 1: Toggle exclusion / refund / self-transfer flags or notes
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'isExcluded', 'isRefund', 'isSelfTransfer', 'notes', 'updatedAtIso', 'updatedAt'
+            ]) ||
+            // Action 2: Recategorize transaction
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'categoryId', 'subcategoryId', 'updatedAtIso', 'updatedAt'
+            ]) ||
+            // Action 3: Full transaction edit
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'date', 'time', 'description', 'merchant', 'amountPaise', 'currency',
+              'transactionType', 'paymentMode', 'categoryId', 'subcategoryId',
+              'upiReference', 'accountId', 'status', 'source', 'notes',
+              'isExcluded', 'isRefund', 'isSelfTransfer', 'updatedAtIso', 'updatedAt'
+            ])
+          );
+        allow delete: if isValidId(userId) && isValidId(transactionId) && isOwner(userId);
+      }
+
+      // 1b. Finance Metadata (Custom Categories, Merchant Rules, Import History)
+      match /financeMeta/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+        allow list: if false;
+        allow create: if isValidId(userId) &&
+          isValidId(docId) &&
+          isOwner(userId) &&
+          isValidFinanceMeta(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) &&
+          isValidId(docId) &&
+          isOwner(userId) &&
+          isValidFinanceMeta(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['customCategories', 'updatedAtIso', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['merchantRules', 'updatedAtIso', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['importHistory', 'updatedAtIso', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['selfAccountKeywords', 'updatedAtIso', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'customCategories', 'merchantRules', 'importHistory',
+              'selfAccountKeywords', 'updatedAtIso', 'updatedAt'
+            ])
+          );
+        allow delete: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+      }
     }
 
     // 2. Tasks (Tasks, Follow-ups, Daily Working Sessions, Notes, Attachments)

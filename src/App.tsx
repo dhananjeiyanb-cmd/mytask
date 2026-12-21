@@ -164,6 +164,7 @@ import { SmartReminderPopup } from './components/SmartReminderPopup';
 import { OfflineIndicator } from './components/PWAControls';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { MobileQuickAddFab } from './components/MobileQuickAddFab';
+import { FinanceView } from './components/finance/FinanceView';
 
 const STORAGE_KEY = 'exec_portal_tasks_v2';
 const LEGACY_STORAGE_KEY = 'exec_portal_tasks_v1';
@@ -4377,6 +4378,15 @@ export default function App() {
           />
         );
 
+      case 'BALANCE':
+        return (
+          <FinanceView
+            authUser={authUser}
+            isLocalMode={isLocalMode}
+            onShowToast={showToast}
+          />
+        );
+
       case 'REPORTS':
         return (
           <ReportsView 
@@ -4607,7 +4617,7 @@ export default function App() {
 
         {/* Main Scrollable Workspace */}
         <main className="flex-1 min-w-0 overflow-y-auto px-4 py-4 pb-28 sm:px-8 sm:py-7 lg:px-10 lg:pb-7 custom-scrollbar">
-          <div className="max-w-5xl mx-auto w-full min-w-0">
+          <div className={`${currentView === 'BALANCE' ? 'max-w-[1400px]' : 'max-w-5xl'} mx-auto w-full min-w-0`}>
             {renderMainContent()}
           </div>
         </main>
