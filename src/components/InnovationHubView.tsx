@@ -15,10 +15,20 @@ import {
   CalendarDays,
   AlertCircle
 } from 'lucide-react';
-import { Task, TaskStatus, ReminderItem, BrandEquityCompletionLog } from '../types';
+import {
+  Task,
+  TaskStatus,
+  ReminderItem,
+  BrandEquityCompletionLog,
+  BrainCampusEvent,
+  AssigneeContact,
+  WhatsAppBirthdayConfig
+} from '../types';
 import { TaskCard } from './TaskCard';
 import { BrandEquityReminderHub } from './BrandEquityReminderHub';
 import { BrandEquityMonthlyReport } from './BrandEquityMonthlyReport';
+import { BrainCampusEventsTab } from './brainCampus/BrainCampusEventsTab';
+import { EventFormInput } from '../utils/brainCampusEventUtils';
 import {
   getBrandEquityMonthAudit,
   getMonthKeyFromDateStr,
@@ -31,6 +41,18 @@ interface InnovationHubViewProps {
   tasks?: Task[];
   reminders?: ReminderItem[];
   brandEquityLogs?: BrandEquityCompletionLog[];
+  brainCampusEvents?: BrainCampusEvent[];
+  staffMaster?: AssigneeContact[];
+  whatsappConfig?: WhatsAppBirthdayConfig;
+  onSaveBrainCampusEvent?: (
+    input: EventFormInput,
+    existing?: BrainCampusEvent | null
+  ) => Promise<void>;
+  onUpdateBrainCampusEvent?: (
+    nextEvent: BrainCampusEvent,
+    toastMessage?: string
+  ) => Promise<void>;
+  onDeleteBrainCampusEvent?: (eventId: string) => Promise<void>;
   onToggleBrandEquityCompletion?: (params: {
     taskDefId: string;
     monthKey: string;
@@ -56,12 +78,18 @@ interface InnovationHubViewProps {
   onShowToast?: (message: string, type: 'success' | 'info' | 'error') => void;
 }
 
-type BrainCampusSubTab = 'MONTHLY_TASKS' | 'REPORTS' | 'ACHIEVEMENTS';
+type BrainCampusSubTab = 'EVENTS_WORKFLOW' | 'MONTHLY_TASKS' | 'REPORTS' | 'ACHIEVEMENTS';
 
 export const InnovationHubView: React.FC<InnovationHubViewProps> = ({
   tasks = [],
   reminders = [],
   brandEquityLogs = [],
+  brainCampusEvents = [],
+  staffMaster = [],
+  whatsappConfig,
+  onSaveBrainCampusEvent,
+  onUpdateBrainCampusEvent,
+  onDeleteBrainCampusEvent,
   onToggleBrandEquityCompletion,
   onResetBrandEquityMonth,
   onSelectTask,
@@ -77,7 +105,7 @@ export const InnovationHubView: React.FC<InnovationHubViewProps> = ({
   const todayStr = getLocalTodayDateStr();
   const currentMonthKey = getMonthKeyFromDateStr(todayStr);
 
-  const [activeTab, setActiveTab] = useState<BrainCampusSubTab>('MONTHLY_TASKS');
+  const [activeTab, setActiveTab] = useState<BrainCampusSubTab>('EVENTS_WORKFLOW');
   const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthKey);
   const [levelFilter, setLevelFilter] = useState<string>('ALL');
   const [confirmResetMonth, setConfirmResetMonth] = useState<boolean>(false);
@@ -87,6 +115,11 @@ export const InnovationHubView: React.FC<InnovationHubViewProps> = ({
   const brainCampusTasks = useMemo(
     () => safeTasks.filter((t) => t && !t.isArchived && isBrainCampusTask(t)),
     [safeTasks]
+  );
+
+  const activeEventsCount = useMemo(
+    () => (brainCampusEvents || []).filter((e) => e && !e.isArchived).length,
+    [brainCampusEvents]
   );
 
   const monthAudit = useMemo(
@@ -288,6 +321,22 @@ export const InnovationHubView: React.FC<InnovationHubViewProps> = ({
       <div className="flex items-center gap-6 border-b border-[#ECEEF5] dark:border-slate-800 text-[13.5px] overflow-x-auto custom-scrollbar">
         <button
           type="button"
+          onClick={() => setActiveTab('EVENTS_WORKFLOW')}
+          className={`pb-3 px-0.5 border-b-2 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-2 ${
+            activeTab === 'EVENTS_WORKFLOW'
+              ? 'border-[#6C47FF] text-[#1A1D2B] dark:text-white font-semibold'
+              : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 font-medium'
+          }`}
+        >
+          <Lightbulb className="w-4 h-4" />
+          <span>Events &amp; Approvals</span>
+          <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+            {activeEventsCount}
+          </span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveTab('MONTHLY_TASKS')}
           className={`pb-3 px-0.5 border-b-2 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-2 ${
             activeTab === 'MONTHLY_TASKS'
@@ -331,6 +380,24 @@ export const InnovationHubView: React.FC<InnovationHubViewProps> = ({
           </span>
         </button>
       </div>
+
+      {/* ================================================================== */}
+      {/* TAB 0: AUTOMATED EVENT APPROVAL & REMINDER WORKFLOW                */}
+      {/* ================================================================== */}
+      {activeTab === 'EVENTS_WORKFLOW' &&
+        onSaveBrainCampusEvent &&
+        onUpdateBrainCampusEvent &&
+        onDeleteBrainCampusEvent && (
+          <BrainCampusEventsTab
+            events={brainCampusEvents}
+            staffMaster={staffMaster}
+            whatsappConfig={whatsappConfig}
+            onSaveEvent={onSaveBrainCampusEvent}
+            onUpdateEvent={onUpdateBrainCampusEvent}
+            onDeleteEvent={onDeleteBrainCampusEvent}
+            onShowToast={onShowToast}
+          />
+        )}
 
       {/* ================================================================== */}
       {/* TAB 1: MONTHLY REPEATED BRAIN CAMPUS TASKS & SCHEDULE              */}

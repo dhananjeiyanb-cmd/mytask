@@ -514,6 +514,57 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidBrainCampusEvent(data, eventId, userId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'eventName', 'category', 'eventDate', 'eventTime',
+          'venue', 'organisingDepartment', 'coordinatorName', 'facultyInCharge',
+          'expectedParticipants', 'description', 'agenda', 'documents',
+          'taskDueDate', 'stages', 'history', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'eventName', 'category', 'eventDate', 'eventTime',
+          'venue', 'organisingDepartment', 'coordinatorName', 'coordinatorEmail',
+          'coordinatorPhone', 'facultyInCharge', 'facultyEmail', 'facultyPhone',
+          'expectedParticipants', 'description', 'agenda', 'documents',
+          'taskDueDate', 'stages', 'history', 'isArchived',
+          'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == eventId &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.eventName is string && data.eventName.size() >= 1 && data.eventName.size() <= 300 &&
+        data.category in ['Workshop', 'Seminar', 'Conference', 'FDP', 'Industrial Visit', 'Student Trip', 'Competition', 'Other'] &&
+        data.eventDate is string && data.eventDate.size() >= 8 && data.eventDate.size() <= 32 &&
+        data.eventTime is string && data.eventTime.size() <= 16 &&
+        data.venue is string && data.venue.size() <= 300 &&
+        data.organisingDepartment is string && data.organisingDepartment.size() <= 200 &&
+        data.coordinatorName is string && data.coordinatorName.size() <= 200 &&
+        isOptionalString(data, 'coordinatorEmail', 320) &&
+        isOptionalString(data, 'coordinatorPhone', 64) &&
+        data.facultyInCharge is string && data.facultyInCharge.size() <= 200 &&
+        isOptionalString(data, 'facultyEmail', 320) &&
+        isOptionalString(data, 'facultyPhone', 64) &&
+        data.expectedParticipants is int &&
+        data.expectedParticipants >= 0 &&
+        data.expectedParticipants <= 100000 &&
+        data.description is string && data.description.size() <= 10000 &&
+        data.agenda is string && data.agenda.size() <= 15000 &&
+        data.documents is list && data.documents.size() <= 50 &&
+        (data.documents.size() == 0 || data.documents[0] is map) &&
+        data.taskDueDate is string && data.taskDueDate.size() >= 8 && data.taskDueDate.size() <= 32 &&
+        data.stages is list && data.stages.size() == 7 &&
+        data.stages[0] is map &&
+        data.history is list && data.history.size() <= 250 &&
+        (data.history.size() == 0 || data.history[0] is map) &&
+        isOptionalBool(data, 'isArchived') &&
+        isOptionalString(data, 'createdAtIso', 64) &&
+        isOptionalString(data, 'updatedAtIso', 64) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Collection Rules
     // =========================================================================
@@ -599,6 +650,44 @@ service cloud.firestore {
             ])
           );
         allow delete: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+      }
+
+      // 1c. Brain Campus Events & Automated 7-Stage Approval Workflows (Strict Owner-Only Isolation)
+      match /brainCampusEvents/{eventId} {
+        allow get: if isValidId(userId) && isValidId(eventId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId) &&
+          isValidId(eventId) &&
+          isOwner(userId) &&
+          isValidBrainCampusEvent(incoming(), eventId, userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) &&
+          isValidId(eventId) &&
+          isOwner(userId) &&
+          isValidBrainCampusEvent(incoming(), eventId, userId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            // Action 1: Update workflow stages & audit history
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'stages', 'history', 'updatedAtIso', 'updatedAt'
+            ]) ||
+            // Action 2: Toggle archive state
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'isArchived', 'history', 'updatedAtIso', 'updatedAt'
+            ]) ||
+            // Action 3: Full event update (with automatic task due date recalculation)
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'eventName', 'category', 'eventDate', 'eventTime', 'venue',
+              'organisingDepartment', 'coordinatorName', 'coordinatorEmail',
+              'coordinatorPhone', 'facultyInCharge', 'facultyEmail', 'facultyPhone',
+              'expectedParticipants', 'description', 'agenda', 'documents',
+              'taskDueDate', 'stages', 'history', 'isArchived', 'updatedAtIso', 'updatedAt'
+            ])
+          );
+        allow delete: if isValidId(userId) && isValidId(eventId) && isOwner(userId);
       }
     }
 

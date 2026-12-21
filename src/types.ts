@@ -588,4 +588,4 @@ export interface BrandEquityCompletionLog {
   note?: string;           // Optional department/event proof or remarks
 }
 
-
+export * from './types/brainCampusEvent';

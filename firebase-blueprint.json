@@ -792,6 +792,60 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "customCategories", "merchantRules", "importHistory", "createdAt", "updatedAt"]
+    },
+    "BrainCampusEvent": {
+      "title": "BrainCampusEvent",
+      "description": "Brain Campus institutional event with automated 7-stage approval workflow, checklists, documents, and audit history.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventName": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "category": { "type": "string", "enum": ["Workshop", "Seminar", "Conference", "FDP", "Industrial Visit", "Student Trip", "Competition", "Other"] },
+        "eventDate": { "type": "string", "minLength": 8, "maxLength": 32 },
+        "eventTime": { "type": "string", "maxLength": 16 },
+        "venue": { "type": "string", "maxLength": 300 },
+        "organisingDepartment": { "type": "string", "maxLength": 200 },
+        "coordinatorName": { "type": "string", "maxLength": 200 },
+        "coordinatorEmail": { "type": "string", "maxLength": 320 },
+        "coordinatorPhone": { "type": "string", "maxLength": 64 },
+        "facultyInCharge": { "type": "string", "maxLength": 200 },
+        "facultyEmail": { "type": "string", "maxLength": 320 },
+        "facultyPhone": { "type": "string", "maxLength": 64 },
+        "expectedParticipants": { "type": "integer" },
+        "description": { "type": "string", "maxLength": 10000 },
+        "agenda": { "type": "string", "maxLength": 15000 },
+        "documents": { "type": "array", "description": "Bounded list of supporting event document metadata records (max 50)." },
+        "taskDueDate": { "type": "string", "minLength": 8, "maxLength": 32 },
+        "stages": { "type": "array", "description": "Exactly 7 ordered automated approval workflow stages with checklists and document records." },
+        "history": { "type": "array", "description": "Bounded timestamped audit history of workflow updates (max 250)." },
+        "isArchived": { "type": "boolean" },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "updatedAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "eventName",
+        "category",
+        "eventDate",
+        "eventTime",
+        "venue",
+        "organisingDepartment",
+        "coordinatorName",
+        "facultyInCharge",
+        "expectedParticipants",
+        "description",
+        "agenda",
+        "documents",
+        "taskDueDate",
+        "stages",
+        "history",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -846,6 +900,10 @@
     "/users/{userId}/financeMeta/{docId}": {
       "schema": { "$ref": "#/entities/FinanceMeta" },
       "description": "Owner-isolated custom categories, learned merchant categorization rules, and statement import history."
+    },
+    "/users/{userId}/brainCampusEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/BrainCampusEvent" },
+      "description": "Owner-isolated Brain Campus institutional events with automated 7-stage approval workflows, checklists, documents, and audit history."
     }
   }
 }

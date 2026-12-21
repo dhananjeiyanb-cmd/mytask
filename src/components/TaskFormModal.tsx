@@ -57,6 +57,7 @@ import { autoFixTaskToGoogleWorkspace, getCurrentGoogleAccount } from '../lib/go
 import { getInclusiveDaysCount } from '../lib/googleCalendar';
 import { googleSignInForWorkspace } from '../lib/googleTasks';
 import { setCachedGoogleToken } from '../lib/googleAuthHelper';
+import { isEventWorkflowTask } from '../utils/brainCampusEventUtils';
 
 interface TaskFormModalProps {
   isOpen: boolean;
@@ -1099,7 +1100,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                 <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
                   Due Date *
                 </label>
-                {dueDate && (
+                {dueDate && !isEventWorkflowTask(currentTask) && (
                   <button
                     type="button"
                     onClick={() => setDueDate('')}
@@ -1112,33 +1113,48 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
               <input
                 type="date"
                 required
+                disabled={isEventWorkflowTask(currentTask)}
                 value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
-                className="w-full px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-bold text-indigo-600 dark:text-indigo-400"
+                onChange={(e) => {
+                  if (!isEventWorkflowTask(currentTask)) {
+                    setDueDate(e.target.value);
+                  }
+                }}
+                className={`w-full px-2 py-1.5 border rounded-lg text-xs font-bold ${
+                  isEventWorkflowTask(currentTask)
+                    ? 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-500 cursor-not-allowed'
+                    : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-indigo-600 dark:text-indigo-400'
+                }`}
               />
-              <div className="flex flex-wrap gap-1 mt-1">
-                <button
-                  type="button"
-                  onClick={() => setDueDate(today)}
-                  className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-700/60 text-slate-700 dark:text-slate-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 cursor-pointer"
-                >
-                  Today
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDueDate(getTomorrowFormatted())}
-                  className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-700/60 text-slate-700 dark:text-slate-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 cursor-pointer"
-                >
-                  Tomorrow
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDueDate(getDateOffsetFormatted(7))}
-                  className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-700/60 text-slate-700 dark:text-slate-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 cursor-pointer"
-                >
-                  +7d
-                </button>
-              </div>
+              {isEventWorkflowTask(currentTask) ? (
+                <p className="text-[10px] font-semibold text-[#6C47FF] dark:text-indigo-400 mt-1">
+                  Auto: Event Date – 4 calendar days (edit Event Date to recalculate)
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1 mt-1">
+                  <button
+                    type="button"
+                    onClick={() => setDueDate(today)}
+                    className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-700/60 text-slate-700 dark:text-slate-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 cursor-pointer"
+                  >
+                    Today
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDueDate(getTomorrowFormatted())}
+                    className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-700/60 text-slate-700 dark:text-slate-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 cursor-pointer"
+                  >
+                    Tomorrow
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDueDate(getDateOffsetFormatted(7))}
+                    className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-700/60 text-slate-700 dark:text-slate-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 cursor-pointer"
+                  >
+                    +7d
+                  </button>
+                </div>
+              )}
             </div>
 
             <div>

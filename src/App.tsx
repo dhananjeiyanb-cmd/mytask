@@ -26,7 +26,8 @@ import {
   UnifiedNotificationLog,
   WhatsAppBirthdayConfig,
   WhatsAppDeliveryLog,
-  BrandEquityCompletionLog
+  BrandEquityCompletionLog,
+  BrainCampusEvent
 } from './types';
 import { isLegacyDummyTask } from './data/initialTasks';
 import { 
@@ -54,6 +55,27 @@ import {
   isBrainCampusTask,
   makeBrandEquityLogId
 } from './utils/brandEquityReminders';
+import {
+  EventFormInput,
+  EVENT_STATUS_META,
+  appendEventHistory,
+  buildWorkflowReminder,
+  buildWorkflowTask,
+  canCompleteStage,
+  createBrainCampusEventRecord,
+  extractEventWorkflowRef,
+  generateEventWorkflowNotifications,
+  makeHistoryEntry,
+  mapTaskStatusToWorkflowStatus,
+  updateBrainCampusEventDetails
+} from './utils/brainCampusEventUtils';
+import {
+  deleteBrainCampusEventFromDb,
+  loadLocalBrainCampusEvents,
+  saveBrainCampusEventToDb,
+  saveLocalBrainCampusEvents,
+  subscribeToBrainCampusEvents
+} from './lib/brainCampusEventFirestore';
 import { makeReminderDedupeSignature } from './utils/academicScheduleEven2026_27';
 import {
   DEFAULT_WHATSAPP_BIRTHDAY_CONFIG,
@@ -337,6 +359,16 @@ export default function App() {
     } catch {}
     return [];
   });
+
+  const [brainCampusEvents, setBrainCampusEvents] = useState<BrainCampusEvent[]>(() =>
+    loadLocalBrainCampusEvents()
+  );
+  const brainCampusEventsRef = useRef<BrainCampusEvent[]>(brainCampusEvents);
+
+  useEffect(() => {
+    brainCampusEventsRef.current = brainCampusEvents;
+    saveLocalBrainCampusEvents(brainCampusEvents);
+  }, [brainCampusEvents]);
 
   // 1c. Habit Tracker, Water Reminder, Daily Routine & Smart Notification State
   const [habits, setHabits] = useState<HabitItem[]>(() => {
@@ -951,6 +983,7 @@ export default function App() {
     let unsubWaterLogs: (() => void) | undefined;
     let unsubDailyRoutines: (() => void) | undefined;
     let unsubHabitSettings: (() => void) | undefined;
+    let unsubBrainCampusEvents: (() => void) | undefined;
 
     void syncLocalDataToFirebaseOnce().finally(() => {
       if (cancelled) return;
@@ -1099,6 +1132,14 @@ export default function App() {
         },
         (err) => console.error('Firestore habit settings subscription error:', err)
       );
+
+      unsubBrainCampusEvents = subscribeToBrainCampusEvents(
+        uid,
+        (fetchedEvents) => {
+          setBrainCampusEvents(fetchedEvents || []);
+        },
+        (err) => console.error('Firestore Brain Campus events subscription error:', err)
+      );
     });
 
     return () => {
@@ -1113,6 +1154,7 @@ export default function App() {
       unsubWaterLogs?.();
       unsubDailyRoutines?.();
       unsubHabitSettings?.();
+      unsubBrainCampusEvents?.();
     };
   }, [isAuthReady, authUser]);
 
@@ -1234,8 +1276,9 @@ export default function App() {
   const [isGoogleTasksOpen, setIsGoogleTasksOpen] = useState<boolean>(false);
   const [toastNotification, setToastNotification] = useState<{ message: string; type: 'success' | 'info' | 'error' } | null>(null);
 
-  // Notifications calculation (Birthdays & Reminders + Task alerts)
+  // Notifications calculation (Event Approval Workflow + Birthdays & Reminders + Task alerts)
   const notifications = [
+    ...generateEventWorkflowNotifications(brainCampusEvents),
     ...generateReminderNotifications(reminders),
     ...generateNotifications(tasks)
   ];
@@ -1335,6 +1378,115 @@ export default function App() {
     setToastNotification({
       type: 'info',
       message: `Reset all Brain Campus completions for ${monthShort}. Tasks are ready fresh again.`
+    });
+    setTimeout(() => setToastNotification(null), 4000);
+  };
+
+  // ========================================================================
+  // Brain Campus Automated Event Approval Workflow Handlers
+  // ========================================================================
+  const syncEventStagesToTasksAndReminders = async (event: BrainCampusEvent) => {
+    const existingTasksMap = new Map<string, Task>(tasksRef.current.map((t) => [t.id, t]));
+    const existingRemsMap = new Map<string, ReminderItem>(remindersRef.current.map((r) => [r.id, r]));
+
+    const syncedTasks = event.stages.map((stage) =>
+      buildWorkflowTask(event, stage, existingTasksMap.get(stage.taskId))
+    );
+    const syncedReminders = event.stages.map((stage) =>
+      buildWorkflowReminder(event, stage, existingRemsMap.get(stage.reminderId))
+    );
+
+    const taskIdSet = new Set(syncedTasks.map((t) => t.id));
+    const remIdSet = new Set(syncedReminders.map((r) => r.id));
+
+    setTasks((prev) => [...syncedTasks, ...prev.filter((t) => !taskIdSet.has(t.id))]);
+    setReminders((prev) => [...syncedReminders, ...prev.filter((r) => !remIdSet.has(r.id))]);
+    remindersRef.current = [
+      ...syncedReminders,
+      ...remindersRef.current.filter((r) => !remIdSet.has(r.id))
+    ];
+
+    await Promise.all([
+      batchPersistTasksAuto(syncedTasks),
+      batchPersistRemindersAuto(syncedReminders)
+    ]);
+  };
+
+  const handleSaveBrainCampusEvent = async (
+    input: EventFormInput,
+    existing?: BrainCampusEvent | null
+  ) => {
+    const uid = authUserRef.current?.uid || 'local_user';
+    const nextEvent = existing
+      ? updateBrainCampusEventDetails(existing, input, input.coordinatorName)
+      : createBrainCampusEventRecord(input, uid, input.coordinatorName);
+
+    brainCampusEventsRef.current = [
+      nextEvent,
+      ...brainCampusEventsRef.current.filter((e) => e.id !== nextEvent.id)
+    ];
+    setBrainCampusEvents(brainCampusEventsRef.current);
+
+    if (authUserRef.current) {
+      await saveBrainCampusEventToDb(authUserRef.current.uid, nextEvent);
+    }
+
+    await syncEventStagesToTasksAndReminders(nextEvent);
+
+    const msg = existing
+      ? existing.eventDate !== input.eventDate
+        ? `Updated "${nextEvent.eventName}" — recalculated all 7 task due dates to ${nextEvent.taskDueDate} (Event – 4 days). Completed checklist history preserved.`
+        : `Updated "${nextEvent.eventName}" and synced workflow tasks & reminders.`
+      : `Created "${nextEvent.eventName}" — auto-generated 7 approval tasks, checklists & reminders due ${nextEvent.taskDueDate} (Event – 4 days)!`;
+
+    setToastNotification({ type: 'success', message: msg });
+    setTimeout(() => setToastNotification(null), 6000);
+  };
+
+  const handleUpdateBrainCampusEvent = async (
+    nextEvent: BrainCampusEvent,
+    toastMessage?: string
+  ) => {
+    brainCampusEventsRef.current = brainCampusEventsRef.current.map((e) =>
+      e.id === nextEvent.id ? nextEvent : e
+    );
+    setBrainCampusEvents(brainCampusEventsRef.current);
+
+    if (authUserRef.current) {
+      await saveBrainCampusEventToDb(authUserRef.current.uid, nextEvent);
+    }
+
+    await syncEventStagesToTasksAndReminders(nextEvent);
+
+    if (toastMessage) {
+      setToastNotification({ type: 'success', message: toastMessage });
+      setTimeout(() => setToastNotification(null), 4000);
+    }
+  };
+
+  const handleDeleteBrainCampusEvent = async (eventId: string) => {
+    const target = brainCampusEventsRef.current.find((e) => e.id === eventId);
+    brainCampusEventsRef.current = brainCampusEventsRef.current.filter((e) => e.id !== eventId);
+    setBrainCampusEvents(brainCampusEventsRef.current);
+
+    if (authUserRef.current) {
+      await deleteBrainCampusEventFromDb(authUserRef.current.uid, eventId);
+    }
+
+    if (target) {
+      const taskIds = new Set(target.stages.map((s) => s.taskId));
+      const remIds = new Set(target.stages.map((s) => s.reminderId));
+      setTasks((prev) => prev.filter((t) => !taskIds.has(t.id)));
+      setReminders((prev) => prev.filter((r) => !remIds.has(r.id)));
+      await Promise.all([
+        ...target.stages.map((s) => deleteTaskAuto(s.taskId).catch(() => {})),
+        ...target.stages.map((s) => deleteReminderAuto(s.reminderId).catch(() => {}))
+      ]);
+    }
+
+    setToastNotification({
+      type: 'info',
+      message: `Deleted event "${target?.eventName || eventId}" and its linked workflow tasks & reminders.`
     });
     setTimeout(() => setToastNotification(null), 4000);
   };
@@ -1528,6 +1680,23 @@ export default function App() {
     const existing = tasks.find(t => t.id === taskId);
     if (!existing) return;
 
+    // Enforce Brain Campus Event Workflow dependencies before allowing COMPLETED from Task Manager
+    const eventRef = extractEventWorkflowRef(existing.relatedEvent);
+    if (eventRef && newStatus === 'COMPLETED') {
+      const parentEvent = brainCampusEventsRef.current.find((e) => e.id === eventRef.eventId);
+      if (parentEvent) {
+        const gate = canCompleteStage(parentEvent, eventRef.stageNumber);
+        if (!gate.allowed) {
+          setToastNotification({
+            type: 'error',
+            message: gate.reason || 'Complete previous approval stage first.'
+          });
+          setTimeout(() => setToastNotification(null), 5000);
+          return;
+        }
+      }
+    }
+
     const updated: Task = {
       ...existing,
       status: newStatus,
@@ -1552,6 +1721,56 @@ export default function App() {
       await persistTaskAuto(updated);
     } catch (err: any) {
       console.error('Error updating task status in database:', err);
+    }
+
+    // Bidirectional sync with parent Brain Campus Event Workflow
+    if (eventRef) {
+      const parentEvent = brainCampusEventsRef.current.find((e) => e.id === eventRef.eventId);
+      if (parentEvent) {
+        const nextWorkflowStatus = mapTaskStatusToWorkflowStatus(newStatus, eventRef.stageNumber);
+        const nowIso = new Date().toISOString();
+        const nextEvent: BrainCampusEvent = {
+          ...parentEvent,
+          stages: parentEvent.stages.map((s) =>
+            s.stageNumber === eventRef.stageNumber
+              ? {
+                  ...s,
+                  status: nextWorkflowStatus,
+                  startedAtIso: s.startedAtIso || (nextWorkflowStatus !== 'NOT_STARTED' ? nowIso : undefined),
+                  completedAtIso: nextWorkflowStatus === 'COMPLETED' ? nowIso : undefined,
+                  updatedAtIso: nowIso
+                }
+              : s
+          ),
+          history: appendEventHistory(
+            parentEvent.history,
+            makeHistoryEntry(
+              'TASK_SYNCED',
+              `Stage ${eventRef.stageNumber} synced to "${EVENT_STATUS_META[nextWorkflowStatus].label}" from Task Manager.`,
+              { stageNumber: eventRef.stageNumber }
+            )
+          ),
+          updatedAtIso: nowIso
+        };
+        brainCampusEventsRef.current = brainCampusEventsRef.current.map((e) =>
+          e.id === nextEvent.id ? nextEvent : e
+        );
+        setBrainCampusEvents(brainCampusEventsRef.current);
+        if (authUserRef.current) {
+          void saveBrainCampusEventToDb(authUserRef.current.uid, nextEvent).catch(() => {});
+        }
+        const linkedRem = remindersRef.current.find((r) => r.id === `REM_BCE_${eventRef.eventId}_S${eventRef.stageNumber}`);
+        if (linkedRem) {
+          const syncedRem = {
+            ...linkedRem,
+            isCompleted: nextWorkflowStatus === 'COMPLETED',
+            updatedAt: nowIso
+          };
+          remindersRef.current = remindersRef.current.map((r) => (r.id === syncedRem.id ? syncedRem : r));
+          setReminders((prev) => prev.map((r) => (r.id === syncedRem.id ? syncedRem : r)));
+          void persistReminderAuto(syncedRem).catch(() => {});
+        }
+      }
     }
 
     // Bidirectional completion sync if this task is linked to a Reminder
@@ -4323,6 +4542,12 @@ export default function App() {
             tasks={tasks}
             reminders={reminders}
             brandEquityLogs={brandEquityLogs}
+            brainCampusEvents={brainCampusEvents}
+            staffMaster={assigneeDirectory}
+            whatsappConfig={whatsappBirthdayConfig}
+            onSaveBrainCampusEvent={handleSaveBrainCampusEvent}
+            onUpdateBrainCampusEvent={handleUpdateBrainCampusEvent}
+            onDeleteBrainCampusEvent={handleDeleteBrainCampusEvent}
             onSelectTask={handleSelectTask}
             onUpdateStatus={handleUpdateStatus}
             onQuickAdd={handleQuickAdd}
